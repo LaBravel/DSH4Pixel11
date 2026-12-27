@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 助理浮窗（assistant/AssistantOverlayActivity.kt）的两行字幕。 -->
+<resources>
+    <string name="assistant_overlay_starting">正在启动…</string>
+    <string name="assistant_overlay_listening">正在聆听…</string>
+</resources>

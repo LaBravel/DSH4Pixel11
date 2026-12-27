@@ -1,0 +1,13 @@
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -1455,8 +1455,8 @@
+ * @returns unmet requirements and exemption status, or undefined when every requirement is met.
+ * @throws for malformed manifest engines or peer fields, invalid runtime versions, or missing identity on a mismatch.
+ */
+-function evaluatePluginCompatibility(manifest, exemptions = {}, runtimeVersion = getDshRuntimeVersion()) {
+-	runtimeVersionOf(runtimeVersion);
++function evaluatePluginCompatibility(manifest, exemptions = {}, runtimeVersion) {
++	runtimeVersion = runtimeVersion === void 0 ? getDshRuntimeVersion() : runtimeVersionOf(runtimeVersion);
+ 	const fields = objectOf$1(manifest, "Plugin manifest");
+ 	const requirements = unmetRequirements(fields, runtimeVersion);
+ 	if (Object.keys(requirements).length === 0) return void 0;

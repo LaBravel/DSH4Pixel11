@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面宠物小组件（companion/CompanionWidget.kt）：透明背景、2×2，循环播放选中宠物的像素动画。
+     点一下只是打开 App，小组件本身不带别的动作。 -->
+<resources>
+    <string name="companion_widget_label">桌面宠物</string>
+    <string name="companion_widget_description">桌面宠物</string>
+    <string name="companion_widget_name">鲸鱼娘</string>
+    <string name="companion_widget_waiting">在等你</string>
+    <string name="companion_widget_asleep">睡着了</string>
+</resources>

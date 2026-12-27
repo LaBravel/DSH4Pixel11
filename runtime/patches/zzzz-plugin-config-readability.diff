@@ -1,0 +1,89 @@
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -3030,18 +3030,19 @@
+ * Load an already initialized profile directory without resolving it through
+ * the shared Harness home. This is used by application-owned profiles whose
+ * package project and lifecycle belong to that application.
+-* Retired bundles are removed from the stored bundle list first, rewriting the
+-* manifest when it listed one. Unreadable bundles, unsupported Host platforms, and bundles whose own dsh requirements
++* Retired bundles are ignored; unless `options.readOnly` is set they are removed
++* from the stored bundle list first, rewriting the manifest when it listed one. Unreadable bundles, unsupported Host platforms, and bundles whose own dsh requirements
+ * the profile does not exempt are skipped
+ * without changing the manifest and listed in `skippedBundles`; nothing is printed.
+ * @param binName - the diagnostic prefix on thrown errors.
+ * @param dir - absolute profile package directory.
+ * @param installAnchor - absolute path of the owning dsh app's package.json.
+-* @param options - `userLayer: false` skips reading `cordis.patch.yml`.
++* @param options - `userLayer: false` skips reading `cordis.patch.yml`; `readOnly: true` normalizes retired bundles and skips legacy bundle migration in memory without rewriting the manifest.
+ * @returns the successfully loaded bundle layers and optional user patch layer.
+ */
+ function loadProfileDirectory(binName, dir, installAnchor, options = {}) {
+-	const bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];
++	const manifest = readProfileManifest(binName, dir);
++	const bundles = options.readOnly === true ? (manifest.dsh?.profile?.bundles ?? []).filter((bundle) => !RETIRED_BUNDLES.has(bundle)) : dropRetiredBundles(dir, migrateCuaBundle(dir, manifest, () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];
+ 	const layers = [];
+ 	const skippedBundles = [];
+ 	const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir);
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -53,7 +53,7 @@
+ 	* the profile patch lists directly; `remove()` accepts only such a row.
+ 	*/
+ 	configuration() {
+-		const loaded = this.load();
++		const loaded = this.load(true);
+ 		const entries = this.entries();
+ 		const inserted = new Set(loaded.profile.patches.flatMap((patch) => patch.insert ?? []).map((row) => row.id));
+ 		const targets = entries.map((entry) => {
+@@ -77,9 +77,35 @@
+ 			};
+ 		});
+ 	}
+-	load() {
++	/** Read-only profile ownership probe; edit() remains the locked authority.
++	* Two distinct complete configs prevent an equal-valued overlay from looking writable.
++	* A later insert is also read-only: the earlier profile patch cannot reach it.
++	*/
++	canWrite(entry) {
++		try {
++			if (!this.entries().includes(entry)) return false;
++			const profile = this.ownerContext.profileContext;
++			const loaded = loadProfileDirectory("dsh", profile.dir, profile.installAnchor, { readOnly: true });
++			if (loaded.skippedBundles.length) return false;
++			const layers = loaded.layers.map((layer) => layer.patches);
++			const higher = readProfilePatches("dsh", profile, loaded).slice(layers.reduce((n, rows) => n + rows.length, 0) + loaded.patches.length);
++			for (const value of [0, 1]) {
++				const config = { __dsh_go_write_probe__: value };
++				const patches = structuredClone(loaded.patches);
++				const index = patches.findLastIndex((row) => row.id === entry.options.id && !Object.hasOwn(row, "insert") && (!Object.hasOwn(row, "name") || row.name === entry.options.name));
++				if (index < 0) patches.push({ id: entry.options.id, name: entry.options.name, config });
++				else patches[index] = { ...patches[index], config };
++				const composed = flatten(composeEntries([...layers, patches, higher])).filter((row) => row.id === entry.options.id);
++				if (composed.length !== 1 || composed[0].name !== entry.options.name || !isDeepStrictEqual(composed[0].config, config)) return false;
++			}
++			return true;
++		} catch {
++			return false;
++		}
++	}
++	load(readOnly = false) {
+ 		const context = this.ownerContext.profileContext;
+-		const profile = loadProfileDirectory("dsh", context.dir, context.installAnchor);
++		const profile = loadProfileDirectory("dsh", context.dir, context.installAnchor, readOnly ? { readOnly: true } : void 0);
+ 		const home = loadOptionalPatches("dsh", this.homePatchPath) ?? [];
+ 		const prefix = [...profile.layers.flatMap((layer) => layer.patches), ...profile.patches];
+ 		const { index } = applyEntryPatches([], structuredClone([...prefix, ...home]));
+--- a/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js
+@@ -501,8 +501,9 @@
+ 				const admission = this.authorize(request, responder.auth);
+ 				if (abort.signal.aborted || request.socket?.destroyed) return;
+ 				if (admission.kind === "deny") {
+-					res.writeHead(admission.status, { "Cache-Control": "no-store" });
+-					res.end(admission.status === 401 ? "unauthorized" : admission.status === 503 ? "authentication unavailable" : "forbidden");
++					const configUnavailable = admission.status === 503 && (target.pathname === "/dsh-go/v1/plugin-config" || target.pathname.startsWith("/dsh-go/v1/plugin-config/"));
++					res.writeHead(admission.status, configUnavailable ? { "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" } : { "Cache-Control": "no-store" });
++					res.end(configUnavailable ? JSON.stringify({ v: 1, error: { code: "host-unavailable", message: "主机配置服务暂不可用，请稍后重试。" } }) : admission.status === 401 ? "unauthorized" : admission.status === 503 ? "authentication unavailable" : "forbidden");
+ 					return;
+ 				}
+ 				if ("resource" in responder) await this.serveResource(req, res, target, responder.resource, abort.signal, admission.peer);

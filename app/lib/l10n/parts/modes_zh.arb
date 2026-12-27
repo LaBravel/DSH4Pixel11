@@ -1,0 +1,11 @@
+{
+  "modeSheetTitle": "连接到",
+  "modeKeyTooltip": "本机 / 远程",
+  "modeWork": "本机",
+  "modeWorkSubtitle": "在这台手机上跑引擎",
+  "modeCompanionShort": "远程",
+  "modeTavernSubtitle": "连到另一台机器上的 DSH",
+  "modeStartup": "启动时连接到",
+  "modeRemoteSubtitle": "连到另一台机器上的 DSH",
+  "modeLocalSubtitle": "在这台手机上跑引擎"
+}

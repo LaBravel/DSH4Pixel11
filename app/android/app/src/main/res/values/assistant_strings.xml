@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Assistant overlay (assistant/AssistantOverlayActivity.kt): the two caption lines. -->
+<resources>
+    <string name="assistant_overlay_starting">Starting…</string>
+    <string name="assistant_overlay_listening">Listening…</string>
+</resources>

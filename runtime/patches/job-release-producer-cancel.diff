@@ -1,0 +1,10 @@
+--- a/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
+@@ -508,6 +508,7 @@
+ 		producerDone.then(async ({ outcome, producerReported }) => {
+ 			if (job.pump !== void 0) await job.pump.done;
+ 			this.settle(job, outcome, job.settleCause ?? "producer", producerReported);
++			job.cancel = void 0;
+ 		});
+ 		return id;
+ 	}

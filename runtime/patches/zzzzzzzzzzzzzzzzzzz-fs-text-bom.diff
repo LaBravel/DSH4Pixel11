@@ -1,0 +1,98 @@
+--- a/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
+@@ -92,7 +92,10 @@
+ 		const crlf = sample.split("\r\n").length - 1;
+ 		return crlf > sample.split("\n").length - 1 - crlf;
+ 	};
+-	const restore = (content, crlf) => crlf ? normalize(content).split("\n").join("\r\n") : content;
++	const restore = (content, crlf, bom) => {
++		const restored = crlf ? normalize(content).split("\n").join("\r\n") : content;
++		return bom ? "\uFEFF" + restored : restored;
++	};
+ 	/** A NUL byte makes content binary rather than text. */
+ 	const assertBytes = (bytes, verb, display) => {
+ 		if (bytes.includes(0)) throw fail("FS_NOT_TEXT", `cannot ${verb} "${display}": binary file`);
+@@ -147,10 +150,12 @@
+ 		return decode(await readFile(path, display, "read"), "read", display);
+ 	};
+ 	const readForEdit = async (path, display) => {
+-		const raw = decode(await readFile(path, display, "edit"), "edit", display);
++		const buffer = await readFile(path, display, "edit");
++		const raw = decode(buffer, "edit", display);
+ 		return {
+ 			content: normalize(raw),
+-			crlf: crlfOf(raw)
++			crlf: crlfOf(raw),
++			bom: buffer[0] === 239 && buffer[1] === 187 && buffer[2] === 191
+ 		};
+ 	};
+ 	const statRegular = async (path, display) => {
+@@ -551,10 +556,10 @@
+ 			const { path, display, edit, expected } = request;
+ 			const existing = await requireFile(path, display, "edit", expected);
+ 			if (!fits(Number(existing.size))) throw tooLarge("edit", display);
+-			const { content: before, crlf } = await readForEdit(path, display);
++			const { content: before, crlf, bom } = await readForEdit(path, display);
+ 			const after = literalEdit(before, edit, display);
+ 			if (!fits(before.length + after.length)) throw tooLarge("edit", display);
+-			await publish(path, display, restore(after, crlf), Number(existing.mode & 511n));
++			await publish(path, display, restore(after, crlf, bom), Number(existing.mode & 511n));
+ 			return result("edit", {
+ 				version: await versionAfter(path),
+ 				before,
+@@ -572,9 +577,9 @@
+ 			});
+ 		}
+ 		case "store": {
+-			const { path, display, verb, content, crlf, version } = request;
++			const { path, display, verb, content, crlf, bom, version } = request;
+ 			const existing = await requireFile(path, display, verb, version);
+-			await publish(path, display, restore(content, crlf), Number(existing.mode & 511n));
++			await publish(path, display, restore(content, crlf, bom), Number(existing.mode & 511n));
+ 			return result("store", { version: await versionAfter(path) });
+ 		}
+ 		case "delete": {
+@@ -588,13 +593,14 @@
+ 			return result("delete", { before });
+ 		}
+ 		case "move": {
+-			const { source, sourceDisplay, sourceVersion, destination, destinationDisplay, content, crlf, expected, basisMaxBytes } = request;
++			const { source, sourceDisplay, sourceVersion, destination, destinationDisplay, content, crlf, bom, expected, basisMaxBytes } = request;
+ 			if (source === destination) throw fail("FS_SAME_TARGET", `cannot move "${sourceDisplay}" to itself`);
+ 			const sourceInfo = await requireFile(source, sourceDisplay, "move", sourceVersion);
+ 			if (env.sandbox !== void 0 && !await env.sandbox.canWrite(source)) throw fail("FS_SANDBOX_DENIED", `cannot move "${sourceDisplay}": file access denied under ${env.sandbox.mode} mode`);
+ 			const existing = await writeTarget(destination, destinationDisplay, expected);
+-			const stored = restore(content, crlf);
+-			const before = existing !== null && Buffer.byteLength(stored, "utf8") < basisMaxBytes ? await basis(destination, basisMaxBytes) : null;
++			const stored = restore(content, crlf, bom);
++			// The diff basis keeps its existing text budget, excluding the stored BOM.
++			const before = existing !== null && Buffer.byteLength(stored, "utf8") - (bom ? 3 : 0) < basisMaxBytes ? await basis(destination, basisMaxBytes) : null;
+ 			await hooks.inspectBeforeMutation?.(source);
+ 			checkAborted("move");
+ 			await publish(destination, destinationDisplay, stored, Number(sourceInfo.mode & 511n), {
+@@ -805,6 +811,7 @@
+ 					verb: "patch",
+ 					content: after,
+ 					crlf: loaded.crlf,
++					bom: loaded.bom,
+ 					version: loaded.version
+ 				}, signal)).version),
+ 				before: loaded.content,
+@@ -842,6 +849,7 @@
+ 				destinationDisplay: destination.displayPath,
+ 				content: after,
+ 				crlf: loaded.crlf,
++				bom: loaded.bom,
+ 				expected: moveOptions.expectedDestination,
+ 				basisMaxBytes
+ 			}, signal);
+--- a/node_modules/@deepseek-ai/dsh-fs-exec-host/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-fs-exec-host/lib/index.js
+@@ -82,6 +82,7 @@
+ 	load: z.object({
+ 		content: z.string(),
+ 		crlf: z.boolean(),
++		bom: z.boolean().optional(),
+ 		version: z.string()
+ 	}),
+ 	store: z.object({ version: z.string() }),

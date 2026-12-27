@@ -1,0 +1,16 @@
+--- a/node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js
++++ b/node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js
+@@ -218,9 +218,11 @@
+ 			...this.spillFile !== void 0 ? { spillPath: this.spillFile } : {}
+ 		};
+ 		const windowStart = this.total - this.bytes;
+-		const buffer = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks);
++		const last = this.chunks[this.chunks.length - 1];
++		const buffer = this.chunks.length === 1 || fromByte >= this.total - last.length && Buffer.isBuffer(last)
++			? last : Buffer.concat(this.chunks);
+ 		const lossy = fromByte < windowStart;
+-		const available = lossy ? buffer : buffer.subarray(fromByte - windowStart);
++		const available = lossy ? buffer : buffer.subarray(fromByte - (this.total - buffer.length));
+ 		const end = this.sealed ? available.length : completeUtf8End(available);
+ 		return {
+ 			text: available.subarray(0, end).toString("utf8"),

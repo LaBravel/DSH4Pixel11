@@ -1,0 +1,24 @@
+--- a/node_modules/@deepseek-ai/dsh-file-reference-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-file-reference-local/lib/index.js
+@@ -82,7 +82,9 @@
+ 			const fragment = slash < 0 ? "" : query.slice(slash + 1);
+ 			return this.listDirectory(directory, fragment, signal);
+ 		}
+-		return rankCandidates((await this.indexFor(signal)).filter((candidate) => visibleForGlobalQuery(candidate.path, query)), query, this.config.maxResults);
++		const indexed = await this.indexFor(signal);
++		const visible = query.startsWith(".") ? indexed : indexed.filter(({ path }) => !path.startsWith(".") && !path.includes("/."));
++		return rankCandidates(visible, query, this.config.maxResults);
+ 	}
+ 	/**
+ 	* Mark the index stale so a later bare query observes a fresh tree.
+@@ -238,10 +240,6 @@
+ 		signal.throwIfAborted();
+ 		return [];
+ 	}
+-}
+-function visibleForGlobalQuery(path, query) {
+-	if (query.startsWith(".") || query.includes("/.")) return true;
+-	return !path.split("/").some((segment) => segment.startsWith("."));
+ }
+ function rankCandidates(candidates, query, limit) {
+ 	const needle = query === "" ? "" : query.toLowerCase();

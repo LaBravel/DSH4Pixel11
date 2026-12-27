@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面宠物 widget（CompanionWidget.kt）：固定 2×2、透明背景、循环播放选中宠物的 idle 精灵动画。
+     帧动画靠 provider 进程按帧时长推 RemoteViews（桌面 widget 没有别的办法动画），
+     熄屏 / 没有 widget 时立刻停，不在后台空转。
+     点一下只是打开 App；小组件不带其它动作。 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/companion_widget_description"
+    android:initialLayout="@layout/companion_widget"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="90dp"
+    android:minResizeHeight="90dp"
+    android:previewImage="@drawable/widget_pet_default"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

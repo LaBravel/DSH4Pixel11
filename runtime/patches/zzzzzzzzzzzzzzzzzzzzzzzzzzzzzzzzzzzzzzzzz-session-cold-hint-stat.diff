@@ -1,0 +1,21 @@
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -2757,11 +2757,14 @@
+ 			projections = this.projectionsFor(header, void 0);
+ 			if (projections?.values.sessionListMetadata === void 0) {
+ 				const persistence = this.ctx.get("sessionPersistence");
+-				const stored = await persistence?.stat(header.id, { signal });
++				if (persistence === void 0) return;
++				const cached = coldHints.get(header.id);
++				const currentHint = cached !== void 0 && cached.identity === persistence.identity;
++				// Without a reusable hint, observeSession performs the authoritative stat.
++				const stored = currentHint ? await persistence.stat(header.id, { signal }) : void 0;
+ 				signal?.throwIfAborted();
+-				if (stored === void 0) return;
+-				const cached = coldHints.get(header.id);
+-				if (cached?.identity === persistence.identity && cached.revision === stored.revision) {
++				if (currentHint && stored === void 0) return;
++				if (currentHint && cached.revision === stored.revision) {
+ 					header = cached.header;
+ 					projections = cached.projections;
+ 				} else {

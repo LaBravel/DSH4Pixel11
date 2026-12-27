@@ -1,0 +1,15 @@
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -261,10 +261,10 @@
+ 	* with respect to hot reloads. */
+ 	async exclusive(run) {
+ 		const locked = async () => {
+-			await withFileLock(join(this.ownerContext.profileContext.dir, "package.json"), () => withFileLock(this.homePatchPath, run));
++			await withFileLock(this.homePatchPath, run);
+ 		};
+ 		const hmr = this.ownerContext.get("hmr");
+-		await (hmr === void 0 ? locked() : hmr.runExclusive(locked));
++		await withFileLock(join(this.ownerContext.profileContext.dir, "package.json"), () => hmr === void 0 ? locked() : hmr.runExclusive(locked));
+ 	}
+ 	/** Reconcile the Loader with the patch files as they are; `entry` must exist before and after.
+ 	* @returns The composed patches a rejected write restores.

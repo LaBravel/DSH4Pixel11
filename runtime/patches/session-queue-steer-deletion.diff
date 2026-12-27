@@ -1,0 +1,10 @@
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -996,6 +996,7 @@
+ 				break;
+ 			}
+ 			case "steer":
++				this.ctx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(agent.id);
+ 				agent.inbox.remove(request.itemId);
+ 				agent.steer(message);
+ 				break;

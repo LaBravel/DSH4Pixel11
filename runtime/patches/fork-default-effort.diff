@@ -1,0 +1,21 @@
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -781,7 +781,7 @@
+ 			const childId = brandString(`session-${randomUUID()}`);
+ 			const composition = await this.agents.composeAgent(this.agents.presetForObservation(source));
+ 			try {
+-				const { provider, model } = this.ctx.agentDefaultModel.currentSelection();
++				const { provider, model, reasoningEffort } = this.ctx.agentDefaultModel.currentSelection();
+ 				const agents = this.ctx.agents;
+ 				const child = await source.data.fork(childId, {
+ 					at: boundary,
+@@ -797,7 +797,8 @@
+ 					mode: "create",
+ 					agentOptions: {
+ 						provider,
+-						model
++						model,
++						reasoningEffort
+ 					},
+ 					setup: composition.setup
+ 				});

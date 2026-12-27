@@ -1,0 +1,17 @@
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -3558,12 +3558,13 @@
+ 	const { exemptions, warnings } = readProfileCompatibility(profile.dir);
+ 	for (const warning of warnings) process.stderr.write(`${warning}\n`);
+ 	const includes = /* @__PURE__ */ new Set();
++	let runtimeVersion;
+ 	/** Only a compatibility conflict denies a row; every other failure keeps the Loader's own diagnosis. */
+ 	const denial = (row, base) => {
+ 		try {
+ 			const manifest = manifestOf(ctx, row.name, base);
+ 			if (manifest === void 0) return void 0;
+-			const issue = evaluatePluginCompatibility(manifest, exemptions);
++			const issue = evaluatePluginCompatibility(manifest, exemptions, runtimeVersion ??= getDshRuntimeVersion());
+ 			return issue === void 0 || issue.exempted ? void 0 : pluginCompatibilityWarning(issue);
+ 		} catch (error) {
+ 			return `its declared dsh requirements cannot be validated: ${error instanceof Error ? error.message : String(error)}`;

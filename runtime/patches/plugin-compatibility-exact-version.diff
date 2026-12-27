@@ -1,0 +1,11 @@
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -1421,7 +1421,7 @@
+ 	return runtimeVersionOf(Object.hasOwn(manifest, "version") ? manifest.version : void 0);
+ }
+ function satisfies(runtimeVersion, range) {
+-	return range.trim() !== "" && semver.satisfies(runtimeVersion, range, { includePrerelease: true });
++	return range === runtimeVersion || range.trim() !== "" && semver.satisfies(runtimeVersion, range, { includePrerelease: true });
+ }
+ function unmetRequirements(fields, runtimeVersion) {
+ 	const engines = Object.hasOwn(fields, "engines") ? objectOf$1(fields.engines, "Plugin manifest engines") : {};

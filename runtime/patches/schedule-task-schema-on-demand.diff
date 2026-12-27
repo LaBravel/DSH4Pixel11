@@ -1,0 +1,20 @@
+--- a/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
+@@ -1701,7 +1701,7 @@
+ * ignores the former Session binding; a missing target uses that binding or a stable create-once destination.
+ * Normal decoding does not write. The next edit or delivery writes this current shape without `sessionId`.
+ */
+-const scheduleTaskSchema = z$1.object({
++const scheduleTaskSchema = z$1.lazy(() => z$1.object({
+ 	record: recordSchema,
+ 	sessionId: z$1.unknown().optional(),
+ 	target: targetSchema.optional(),
+@@ -1781,7 +1781,7 @@
+ 	if (latest === void 0) return task.lastDelivery === void 0;
+ 	const { prompt: _prompt, ...receipt } = latest;
+ 	return isDeepStrictEqual(receipt, task.lastDelivery);
+-}, { message: "Last delivery must match the latest saved delivery receipt" });
++}, { message: "Last delivery must match the latest saved delivery receipt" }));
+ /** Authoritative Host tasks retain their domain, backend routing, and envelope; v2 also reads v1 without startup writes. */
+ const scheduleDomain = defineDomain({
+ 	name: "schedule",

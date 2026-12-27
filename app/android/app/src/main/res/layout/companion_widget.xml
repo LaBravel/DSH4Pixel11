@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面上的「她」：透明背景、2×2，只有一个循环播放的像素宠物。
+     背景透明是刻意的：壁纸上不该多一块方块，只有她本身。
+     CompanionWidget.kt 每帧只换这张图，不改其它视图；点一下只是打开 App。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/companion_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <ImageView
+        android:id="@+id/companion_widget_pet"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:adjustViewBounds="false"
+        android:contentDescription="@string/companion_widget_description"
+        android:scaleType="fitCenter"
+        android:src="@drawable/companion_widget_idle" />
+</FrameLayout>

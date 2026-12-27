@@ -1,0 +1,26 @@
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -38,7 +38,7 @@
+ 	chain = Promise.resolve();
+ 	closing;
+ 	observedLength = 0;
+-	/** Routed live events awaiting their batching deadline (persistence-owned copies). */
++	/** Frozen events published by Session and retained until their batching deadline. */
+ 	buffered = [];
+ 	batchTimer;
+ 	/** Set when a drain failed; the automatic timer stays quiet until the next drain. */
+@@ -187,12 +187,12 @@
+ 	/**
+ 	* Buffer one published live session event and arm the bounded batching
+ 	* window when it is idle. The routing installer is the only caller.
+-	* @param event - the live event, retained as a persistence-owned copy.
++	* @param event - the frozen event published by Session.
+ 	* @param reportBackgroundFailure - observes a deadline-driven drain failure
+ 	*   (the events stay buffered; the next {@link drainLive} retries loudly).
+ 	*/
+ 	enqueueLive(event, reportBackgroundFailure) {
+-		this.buffered.push(structuredClone(event));
++		this.buffered.push(event);
+ 		if (this.batchTimer !== void 0 || this.drainPaused) return;
+ 		this.batchTimer = setTimeout(() => {
+ 			this.batchTimer = void 0;

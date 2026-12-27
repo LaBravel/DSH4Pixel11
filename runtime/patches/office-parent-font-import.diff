@@ -1,0 +1,10 @@
+--- a/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
++++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
+@@ -11,7 +11,6 @@
+ import { createHash, randomUUID } from "node:crypto";
+ import { createInterface } from "node:readline";
+ import { zlibSync } from "fflate";
+-import "fontkit";
+ import { fileURLToPath } from "node:url";
+ //#region lib/types/errors.js
+ /** Stable render failure categories shared across the Node worker and native helper transports. */

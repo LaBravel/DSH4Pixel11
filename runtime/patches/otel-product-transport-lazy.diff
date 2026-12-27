@@ -1,0 +1,19 @@
+--- a/node_modules/@deepseek-ai/dsh-otel/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-otel/lib/index.js
+@@ -6,7 +6,7 @@
+ import { resourceFromAttributes } from "@opentelemetry/resources";
+ import { BatchLogRecordProcessor, LoggerProvider } from "@opentelemetry/sdk-logs";
+ import { gzipSync } from "node:zlib";
+-import got from "got";
++import { createRequire } from "node:module";
+ import { OTLPExporterBase, createOtlpNetworkExportDelegate, getSharedConfigurationDefaults, mergeOtlpSharedConfigurationWithDefaults } from "@opentelemetry/otlp-exporter-base";
+ import { JsonLogsSerializer, LogsExporterMetricsHelper } from "@opentelemetry/otlp-transformer";
+ import { createOtlpHttpExportDelegate, createOtlpHttpExporterMetrics, getSharedConfigurationFromEnvironment, httpAgentFactoryFromOptions } from "@opentelemetry/otlp-exporter-base/node-http";
+@@ -59,6 +59,7 @@
+ * @returns the SDK exporter; shutdown also destroys its owned HTTP agent.
+ */
+ function createEventLogExporter(options, signal) {
++	const got = createRequire(import.meta.url)("got").default;
+ 	const config = logTransportOptions(options);
+ 	let agent;
+ 	const exporter = new OTLPExporterBase(createOtlpNetworkExportDelegate(config, JsonLogsSerializer, createLogExporterMetrics(config.url), {

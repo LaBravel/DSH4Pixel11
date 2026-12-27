@@ -1,0 +1,9 @@
+# Layer applied when a profile lists this bundle (`dsh plugin add dsh-go-bridge` on a remote
+# host). The dsh-app runtime loads it by path from /etc/dsh-app/dsh-web.patch.yml instead.
+- insert:
+    - id: dsh-go-bridge
+      name: dsh-go-bridge
+    # rtbuild.py copies the rows below this line into that overlay too, so both get them.
+    # --- shared rows ---
+    # 2026-12-27：伙伴功能下线 —— 原「伙伴 / 伙伴·完整」两个 agent preset（preset-dsh-go-companion、
+    # preset-dsh-go-companion-full）已从这里删除；新构建的运行时不再向宿主注入任何 agent preset。

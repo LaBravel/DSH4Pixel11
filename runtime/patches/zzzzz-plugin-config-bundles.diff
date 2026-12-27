@@ -1,0 +1,23 @@
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -26,6 +26,8 @@
+ /** Persist complete raw configs and profile rows, and apply them through the normal Loader path. */
+ var ConfigEditor = class extends Service {
+ 	ownerContext;
++	// Bridge feature gate: older editors must never consume an async change as data.
++	dshGoAsyncChange = true;
+ 	static inject = ["loader", "profileContext"];
+ 	constructor(ownerContext) {
+ 		super(ownerContext, "configEditor");
+@@ -197,8 +199,10 @@
+ 			const target = this.target(entry, loaded);
+ 			if (target.layer === loaded.home && config.type === "patch" && config.index >= loaded.prefix.length + loaded.home.length) throw overridden(id);
+ 			const base = inherited(entry, target);
+-			const next = change(current, base);
+ 			const fiber = entry.fiber;
++			// Authorizers stay inside the existing HMR and profile write locks.
++			const next = await change(current, base);
++			if (!this.entries().includes(entry) || entry.fiber !== fiber) throw new Error("Configuration entry is no longer available");
+ 			if (fiber?.state === 2) fiber.resolveConfig(next);
+ 			else if (requireActive) throw new Error("Configuration plugin is no longer active");
+ 			const home = target.layer === loaded.home ? {

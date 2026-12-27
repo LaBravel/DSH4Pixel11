@@ -1,0 +1,58 @@
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -1687,6 +1687,8 @@
+ 		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],
+ 		linkedPaths: resolution.linkedRoots.flatMap((root) => prefixes(root.realPath)),
+ 		localPackageNames: new Set(resolution.localPackageNames),
++		declaredPackageNames: new Set(resolution.declaredPackageNames),
++		linkedPackageNames: new Set(resolution.linkedRoots.map((root) => root.name)),
+ 		esmRoutes: /* @__PURE__ */ new Map(),
+ 		cjsRoutes: /* @__PURE__ */ new Map()
+ 	};
+@@ -1995,9 +1997,10 @@
+ 		}
+ 		if (layer.kind === "linked") return this.routeLinked(request, name, parent, resolution, flavor, cjs);
+ 		const target = resolution.entries.get(name);
++		const preferInstallation = layer.active && target?.scope === "installation" && sameResolution(parent, resolution.profileDir) && !resolution.declaredPackageNames.has(name) && !resolution.linkedPackageNames.has(name);
+ 		const candidates = [];
+ 		const localSearchPaths = [];
+-		for (const searchPath of createRequire(parent).resolve.paths(name)) {
++		for (const searchPath of preferInstallation ? [] : createRequire(parent).resolve.paths(name)) {
+ 			if (!searchPath.startsWith(layer.localPrefix)) break;
+ 			localSearchPaths.push(searchPath);
+ 			const candidate = localPackageCandidate(searchPath, name, flavor);
+@@ -2738,6 +2741,7 @@
+ 		profilesDir,
+ 		profileDir: profile?.dir,
+ 		localPackageNames: Object.freeze(localPackageNames),
++		declaredPackageNames: Object.freeze(profile === void 0 ? [] : profileDependencyNames(manifest)),
+ 		linkedRoots: Object.freeze(linkedRoots.map((root) => Object.freeze(root))),
+ 		entries: Object.freeze([...[...packageDirs].map(([name, packageDir]) => Object.freeze({
+ 			name,
+@@ -2826,6 +2830,7 @@
+ 	profilesDir;
+ 	profileDir;
+ 	localPackageNames;
++	declaredPackageNames;
+ 	entries;
+ 	bundlePlugins;
+ 	linkedRoots;
+@@ -2842,6 +2847,7 @@
+ 		this.profilesDir = table.profilesDir;
+ 		this.profileDir = table.profileDir;
+ 		this.localPackageNames = table.localPackageNames;
++		this.declaredPackageNames = table.declaredPackageNames;
+ 		this.entries = table.entries;
+ 		this.bundlePlugins = table.bundlePlugins ?? [];
+ 		this.linkedRoots = table.linkedRoots;
+@@ -5139,8 +5145,9 @@
+ }
+ /** Publish a generation unless it maps exactly what is published, which would only drop the package caches. */
+ function publish(ctx, next) {
+-	const table = ({ localPackageNames, entries, linkedRoots, bundlePlugins }) => JSON.stringify([
++	const table = ({ localPackageNames, declaredPackageNames, entries, linkedRoots, bundlePlugins }) => JSON.stringify([
+ 		localPackageNames,
++		declaredPackageNames,
+ 		entries,
+ 		linkedRoots,
+ 		bundlePlugins

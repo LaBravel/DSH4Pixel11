@@ -1,0 +1,51 @@
+--- a/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
++++ b/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
+@@ -2,6 +2,7 @@
+ import { HarnessError, createToolResultMessage } from "@deepseek-ai/dsh-llm";
+ import { assertNever, deepFreeze, isJsonValue, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+ import { errorMessage } from "@deepseek-ai/dsh-error";
++import { randomUUID } from "node:crypto";
+ //#region lib/types/registry.js
+ /** Composable tool registries and the batches `ctx.tools.execute()` runs. @module */
+ /** A drained batch failed internally; only the included results are committed. */
+@@ -905,8 +906,16 @@
+ * @returns model-ordered outcomes after every started body has settled.
+ * @throws RangeError when the explicit concurrency override is not a positive integer.
+ */
++// Host-owned Agent incarnations; session ids can be restored on a new Agent.
++const phoneAgentEpochs = new WeakMap();
+ async function executeToolBatch(input, pipeline) {
+ 	const { calls: toolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;
++	let phoneCaller;
++	if (agent !== void 0 && input.log !== void 0) {
++		let epoch = phoneAgentEpochs.get(agent);
++		if (epoch === void 0) phoneAgentEpochs.set(agent, epoch = randomUUID());
++		phoneCaller = Object.freeze({ sessionId: agent.session.id, runId: `${epoch}:${input.log.turn}` });
++	}
+ 	if (maxParallelToolCalls !== void 0 && (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1)) throw new RangeError("maxParallelToolCalls must be a positive integer");
+ 	const settlement = new BatchSettlement(input);
+ 	try {
+@@ -917,6 +926,7 @@
+ 				name: block.name,
+ 				arguments: parseArguments(block.arguments),
+ 				...agent === void 0 ? {} : { agent },
++				...phoneCaller === void 0 ? {} : { phoneCaller },
+ 				...toolStep === void 0 ? {} : { toolStep },
+ 				signal
+ 			}
+@@ -1325,6 +1335,7 @@
+ 		const rootCallId = exec.rootCallId ?? callId;
+ 		const name = exec.name;
+ 		const agent = exec.agent;
++		const phoneCaller = exec.phoneCaller;
+ 		const parent = exec.parent;
+ 		const signal = exec.signal;
+ 		let visible;
+@@ -1377,6 +1388,7 @@
+ 			name,
+ 			signal,
+ 			...agent !== void 0 ? { agent } : {},
++			...phoneCaller !== void 0 ? { phoneCaller } : {},
+ 			...exec.toolStep !== void 0 ? { toolStep: exec.toolStep } : {},
+ 			...visible !== void 0 ? { definition: visible } : {},
+ 			...parent !== void 0 ? { parent } : {},

@@ -1,0 +1,12 @@
+--- a/node_modules/@deepseek-ai/dsh-otel/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-otel/lib/index.js
+@@ -8,7 +8,8 @@
+ import { gzipSync } from "node:zlib";
+ import { createRequire } from "node:module";
+ import { OTLPExporterBase, createOtlpNetworkExportDelegate, getSharedConfigurationDefaults, mergeOtlpSharedConfigurationWithDefaults } from "@opentelemetry/otlp-exporter-base";
+-import { JsonLogsSerializer, LogsExporterMetricsHelper } from "@opentelemetry/otlp-transformer";
++import { JsonLogsSerializer } from "@opentelemetry/otlp-transformer/build/src/logs/json/index.js";
++import { LogsExporterMetricsHelper } from "@opentelemetry/otlp-transformer/build/src/logs/index.js";
+ import { createOtlpHttpExportDelegate, createOtlpHttpExporterMetrics, getSharedConfigurationFromEnvironment, httpAgentFactoryFromOptions } from "@opentelemetry/otlp-exporter-base/node-http";
+ //#region lib/types/transport.js
+ /** Explicit OTLP JSON transport for feedback-authorized Session logs. */

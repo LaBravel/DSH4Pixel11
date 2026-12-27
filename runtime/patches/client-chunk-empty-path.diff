@@ -1,0 +1,10 @@
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -1359,6 +1359,7 @@
+ 	chunkRequest({ pathname, search }) {
+ 		const resourceUrl = `${pathname}${search}`;
+ 		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
++		if (!path) return;
+ 		for (const record of this.table.values()) {
+ 			const id = `${record.entry.id}`;
+ 			if (!path.startsWith(id) || path[id.length] !== "/") continue;

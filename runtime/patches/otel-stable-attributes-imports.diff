@@ -1,0 +1,54 @@
+--- a/node_modules/@opentelemetry/semantic-conventions/package.json
++++ b/node_modules/@opentelemetry/semantic-conventions/package.json
+@@ -5,6 +5,7 @@
+   "main": "./dist/index.cjs",
+   "types": "./dist/index.d.cts",
+   "exports": {
++    "./stable-attributes": "./dist/stable_attributes.cjs",
+     ".": {
+       "require": {
+         "types": "./dist/index.d.cts",
+--- a/node_modules/@opentelemetry/core/build/src/platform/node/sdk-info.js
++++ b/node_modules/@opentelemetry/core/build/src/platform/node/sdk-info.js
+@@ -6,7 +6,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.SDK_INFO = void 0;
+ const version_1 = require("../../version");
+-const semantic_conventions_1 = require("@opentelemetry/semantic-conventions");
++const semantic_conventions_1 = require("@opentelemetry/semantic-conventions/stable-attributes");
+ const semconv_1 = require("../../semconv");
+ /** Constants describing the SDK in use */
+ exports.SDK_INFO = {
+--- a/node_modules/@opentelemetry/resources/build/src/ResourceImpl.js
++++ b/node_modules/@opentelemetry/resources/build/src/ResourceImpl.js
+@@ -7,7 +7,7 @@
+ exports.defaultResource = exports.emptyResource = exports.resourceFromDetectedResource = exports.resourceFromAttributes = void 0;
+ const api_1 = require("@opentelemetry/api");
+ const core_1 = require("@opentelemetry/core");
+-const semantic_conventions_1 = require("@opentelemetry/semantic-conventions");
++const semantic_conventions_1 = require("@opentelemetry/semantic-conventions/stable-attributes");
+ const default_service_name_1 = require("./default-service-name");
+ const utils_1 = require("./utils");
+ class ResourceImpl {
+--- a/node_modules/@opentelemetry/resources/build/src/detectors/EnvDetector.js
++++ b/node_modules/@opentelemetry/resources/build/src/detectors/EnvDetector.js
+@@ -6,7 +6,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.envDetector = void 0;
+ const api_1 = require("@opentelemetry/api");
+-const semantic_conventions_1 = require("@opentelemetry/semantic-conventions");
++const semantic_conventions_1 = require("@opentelemetry/semantic-conventions/stable-attributes");
+ const core_1 = require("@opentelemetry/core");
+ /**
+  * EnvDetector can be used to detect the presence of and create a Resource
+--- a/node_modules/@opentelemetry/sdk-logs/build/src/LogRecordImpl.js
++++ b/node_modules/@opentelemetry/sdk-logs/build/src/LogRecordImpl.js
+@@ -7,7 +7,7 @@
+ exports.LogRecordImpl = void 0;
+ const api = require("@opentelemetry/api");
+ const core_1 = require("@opentelemetry/core");
+-const semantic_conventions_1 = require("@opentelemetry/semantic-conventions");
++const semantic_conventions_1 = require("@opentelemetry/semantic-conventions/stable-attributes");
+ const validation_1 = require("./utils/validation");
+ class LogRecordImpl {
+     resource;

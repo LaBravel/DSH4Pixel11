@@ -1,0 +1,256 @@
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -817,7 +817,7 @@
+ */
+ function assertNoRetiredHeaderFields(value) {
+ 	if (typeof value !== "object" || value === null) return;
+-	if (Object.hasOwn(value, "sandboxMode") || Object.hasOwn(value, "approvalPolicy")) throw new Error("session header uses retired policy baseline fields");
++	if (Object.hasOwn(value, "sandboxMode") || Object.hasOwn(value, "approvalPolicy")) throw new SessionPersistenceCorruptionError("session header uses retired policy baseline fields");
+ }
+ /**
+ * Build the header line object from a {@link SessionHeader}.
+@@ -2736,7 +2736,7 @@
+ 		const snapshots = [];
+ 		const listed = /* @__PURE__ */ new Set();
+ 		const pending = [...this.tracker.pendingEntries()];
+-		const { artifacts, revisions } = await this.listArtifacts(signal);
++		const { artifacts, revisions } = await this.listArtifacts(signal, true);
+ 		const corpusRevision = artifacts.some((artifact) => artifact.sourceVersion < SESSION_FORMAT_VERSION) ? corpusDigest(revisions) : void 0;
+ 		for (const artifact of artifacts) {
+ 			const { identity } = artifact;
+@@ -3174,11 +3174,11 @@
+ 		}
+ 	}
+ 	/** Enumerate selected physical generations without interpreting their headers or bodies. */
+-	async listGenerations(signal) {
++	async listGenerations(signal, tolerateUnreadable = false) {
+ 		return (await this.mapSessionDirectories((dir) => {
+ 			signal?.throwIfAborted();
+ 			return this.resolveGenerationInDirectory(dir, signal);
+-		}, signal)).filter((source) => source !== void 0);
++		}, signal, tolerateUnreadable)).filter((source) => source !== void 0);
+ 	}
+ 	/**
+ 	* Apply `task` to every Session directory through the shared listing
+@@ -3189,9 +3189,16 @@
+ 	* @param signal - optional cancellation for directory listings.
+ 	* @returns per-directory results in traversal order.
+ 	*/
+-	async mapSessionDirectories(task, signal) {
++	async mapSessionDirectories(task, signal, tolerateUnreadable = false) {
+ 		const limit = this.listLimit;
+-		const projects = await settleLimited(limit, await limit(() => this.listProjectDirs(signal)), (project) => this.listSessionDirs(project, signal));
++		const projects = await settleLimited(limit, await limit(() => this.listProjectDirs(signal)), async (project) => {
++			try {
++				return await this.listSessionDirs(project, signal, tolerateUnreadable);
++			} catch (error) {
++				if (!tolerateUnreadable || !this.dshGoSkipListingEntry(project, error, signal)) throw error;
++				return [];
++			}
++		});
+ 		const dirs = [];
+ 		let projectFailure;
+ 		for (const outcome of projects) {
+@@ -3201,24 +3208,41 @@
+ 			}
+ 			for (const dir of outcome.value) dirs.push(dir);
+ 		}
+-		const results = settledValues(await settleLimited(limit, dirs, task));
++		const results = settledValues(await settleLimited(limit, dirs, async (dir) => {
++			try {
++				return await task(dir);
++			} catch (error) {
++				if (!tolerateUnreadable || !this.dshGoSkipListingEntry(dir, error, signal)) throw error;
++			}
++		}));
+ 		if (projectFailure !== void 0) throw projectFailure.reason;
+ 		return results;
+ 	}
+ 	/** Historical logical events depend on the corpus, including members with unreadable headers. */
+-	async historicalCorpusRevision(signal) {
+-		const paths = (await this.listGenerations(signal)).map((source) => source.sourcePath);
++	async historicalCorpusRevision(signal, tolerateUnreadable = false) {
++		const paths = (await this.listGenerations(signal, tolerateUnreadable)).map((source) => source.sourcePath);
+ 		const entries = settledValues(await settleLimited(this.listLimit, paths, async (path) => {
+ 			signal?.throwIfAborted();
+ 			try {
+ 				return [path, fileRevision(await stat(path, { bigint: true }))];
+ 			} catch (error) {
+-				if (!isENOENT(error)) throw error;
++				if (!isENOENT(error)) {
++					if (!tolerateUnreadable || !this.dshGoSkipListingEntry(path, error, signal)) throw error;
++					return [path, `unreadable:${error.code}`];
++				}
+ 				return [path, "missing"];
+ 			}
+ 		}));
+ 		signal?.throwIfAborted();
+ 		return corpusDigest(entries);
++	}
++	/** Warn only for a known single-entry failure; root and programming failures remain fatal. */
++	dshGoSkipListingEntry(path, error, signal) {
++		signal?.throwIfAborted();
++		if (!(error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError ||
++			["EACCES", "EPERM", "ENOENT", "ENOTDIR", "EISDIR", "ELOOP", "ESTALE", "EIO"].includes(error?.code))) return false;
++		this.ctx.logger.warn(`session-persistence-jsonl: skipped unreadable session entry ${JSON.stringify(path)}: ${String(error)}`);
++		return true;
+ 	}
+ 	/**
+ 	* Read every listed Session's generation header with one stat per generation.
+@@ -3226,9 +3250,12 @@
+ 	* @returns the readable artifacts, and the revision of every generation
+ 	*   (`missing` when it vanished) for {@link corpusDigest}.
+ 	*/
+-	async listArtifacts(signal) {
++	async listArtifacts(signal, tolerateUnreadable = false) {
+ 		signal?.throwIfAborted();
+-		const generations = await this.listCheckedGenerations(signal);
++		// A tolerant list must not prime the strict root-encoding check used by explicit operations.
++		if (!tolerateUnreadable) await this.ensureRootEncoding();
++		signal?.throwIfAborted();
++		const generations = await this.listCheckedGenerations(signal, tolerateUnreadable);
+ 		const previous = this.listedHeaders;
+ 		const listed = /* @__PURE__ */ new Map();
+ 		const headers = await settleLimited(this.listLimit, generations, async (selected) => {
+@@ -3238,7 +3265,15 @@
+ 				identity = await stat(selected.sourcePath, { bigint: true });
+ 			} catch (error) {
+ 				signal?.throwIfAborted();
+-				if (!isENOENT(error)) throw error;
++				if (!isENOENT(error)) {
++					if (!tolerateUnreadable || !this.dshGoSkipListingEntry(selected.sourcePath, error, signal)) throw error;
++					return {
++						selected,
++						revision: `unreadable:${error.code}`,
++						identity: void 0,
++						metadata: void 0
++					};
++				}
+ 				return {
+ 					selected,
+ 					revision: "missing",
+@@ -3249,7 +3284,17 @@
+ 			signal?.throwIfAborted();
+ 			const revision = fileRevision(identity);
+ 			const memo = previous.get(selected.sourcePath);
+-			const metadata = memo !== void 0 && memo.revision === revision ? memo.metadata : await this.readListedHeader(selected, signal);
++			let metadata;
++			if (memo !== void 0 && memo.revision === revision) metadata = memo.metadata;
++			else {
++				try {
++					metadata = await this.readListedHeader(selected, signal);
++					if (tolerateUnreadable && metadata === void 0) this.ctx.logger.warn(`session-persistence-jsonl: skipped session entry ${JSON.stringify(selected.sourcePath)}: no readable compatible header`);
++				} catch (error) {
++					if (!tolerateUnreadable || !this.dshGoSkipListingEntry(selected.sourcePath, error, signal)) throw error;
++					metadata = void 0;
++				}
++			}
+ 			listed.set(selected.sourcePath, {
+ 				revision,
+ 				metadata
+@@ -3263,14 +3308,21 @@
+ 		});
+ 		const artifacts = [];
+ 		const revisions = [];
+-		const ids = /* @__PURE__ */ new Set();
++		const ids = /* @__PURE__ */ new Map();
++		const duplicates = /* @__PURE__ */ new Set();
+ 		for (const outcome of headers) {
+ 			if (outcome.status === "rejected") throw outcome.reason;
+ 			const { selected, revision, identity, metadata } = outcome.value;
+ 			revisions.push([selected.sourcePath, revision]);
+ 			if (identity === void 0 || metadata === void 0 || this.dshGoDeletion.deleted(metadata.header.id)) continue;
+-			if (ids.has(metadata.header.id)) throw new Error(`duplicate JSONL session id "${metadata.header.id}" appears in multiple project directories`);
+-			ids.add(metadata.header.id);
++			if (ids.has(metadata.header.id)) {
++				const error = new SessionPersistenceCorruptionError(`duplicate JSONL session id "${metadata.header.id}" appears in ${JSON.stringify(ids.get(metadata.header.id))} and ${JSON.stringify(selected.sourcePath)}`);
++				if (!tolerateUnreadable) throw error;
++				this.dshGoSkipListingEntry(selected.sourcePath, error, signal);
++				duplicates.add(metadata.header.id);
++				continue;
++			}
++			ids.set(metadata.header.id, selected.sourcePath);
+ 			artifacts.push({
+ 				...metadata,
+ 				path: selected.sourcePath,
+@@ -3281,7 +3333,7 @@
+ 		signal?.throwIfAborted();
+ 		this.listedHeaders = listed;
+ 		return {
+-			artifacts,
++			artifacts: artifacts.filter((artifact) => !duplicates.has(artifact.header.id)),
+ 			revisions
+ 		};
+ 	}
+@@ -3314,7 +3366,7 @@
+ 		}
+ 		assertNoRetiredHeaderFields(value);
+ 		const result = sessionFormatCatalog.readHeader(value);
+-		if ("storedVersion" in result && result.storedVersion !== selected.sourceVersion) throw new Error(`session generation filename identifies v${selected.sourceVersion}, but its header identifies v${result.storedVersion}`);
++		if ("storedVersion" in result && result.storedVersion !== selected.sourceVersion) throw new SessionPersistenceCorruptionError(`session generation filename identifies v${selected.sourceVersion}, but its header identifies v${result.storedVersion}`);
+ 		if (result.status === "unsupported") {
+ 			const physicalId = String(value.id);
+ 			let reason = result.reason;
+@@ -3640,14 +3692,14 @@
+ 	/** Reject metadata that does not identify the selected physical log. */
+ 	async assertStoredIdentity(path, storedVersion, meta, expectedId, signal) {
+ 		signal?.throwIfAborted();
+-		if (expectedId !== void 0 && meta.id !== expectedId) throw new Error(`corrupt session log "${path}": requested id "${expectedId}" does not match header id "${meta.id}"`);
++		if (expectedId !== void 0 && meta.id !== expectedId) throw new SessionPersistenceCorruptionError(`corrupt session log "${path}": requested id "${expectedId}" does not match header id "${meta.id}"`);
+ 		let expectedPath;
+ 		try {
+ 			expectedPath = generationLogPath(this.root, meta.cwd, meta.id, storedVersion, this.compression);
+ 		} catch (error) {
+-			throw new Error(`corrupt session log "${path}": header id cannot name a storage path`, { cause: error });
+-		}
+-		if (path !== expectedPath && !await this.sameFile(path, expectedPath, signal)) throw new Error(`corrupt session log "${path}": header id "${meta.id}" and cwd identify "${expectedPath}"`);
++			throw new SessionPersistenceCorruptionError(`corrupt session log "${path}": header id cannot name a storage path`, { cause: error });
++		}
++		if (path !== expectedPath && !await this.sameFile(path, expectedPath, signal)) throw new SessionPersistenceCorruptionError(`corrupt session log "${path}": header id "${meta.id}" and cwd identify "${expectedPath}"`);
+ 		signal?.throwIfAborted();
+ 	}
+ 	/** Validate a supported historical header against the selected source path. */
+@@ -3689,12 +3741,16 @@
+ 		}
+ 	}
+ 	/** List session-owned directories and reject the obsolete flat-file layout. */
+-	async listSessionDirs(project, signal) {
++	async listSessionDirs(project, signal, tolerateUnreadable = false) {
+ 		signal?.throwIfAborted();
+ 		const entries = await readdir(project, { withFileTypes: true });
+ 		signal?.throwIfAborted();
+-		const legacy = entries.find((entry) => entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zstd")));
+-		if (legacy !== void 0) throw this.legacyLayout(join(project, legacy.name));
++		for (const entry of entries) if (entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zstd"))) {
++			const path = join(project, entry.name);
++			const error = this.legacyLayout(path);
++			if (!tolerateUnreadable) throw error;
++			this.dshGoSkipListingEntry(path, error, signal);
++		}
+ 		return entries.filter((entry) => entry.isDirectory()).map((entry) => join(project, entry.name));
+ 	}
+ 	/** Reject a root that already belongs to the other physical encoding. */
+@@ -3727,7 +3783,9 @@
+ 	* @param signal - optional cancellation.
+ 	* @returns the selected generations in traversal order.
+ 	*/
+-	async listCheckedGenerations(signal) {
++	async listCheckedGenerations(signal, tolerateUnreadable = false) {
++		// A tolerant list must not prime the strict root-encoding check used by explicit operations.
++		if (tolerateUnreadable) return await this.listGenerations(signal, true);
+ 		if (this.rootEncodingCheck !== void 0) {
+ 			await this.rootEncodingCheck;
+ 			signal?.throwIfAborted();
+@@ -3767,10 +3825,10 @@
+ 		return this.compression === "zstd" ? "none" : "zstd";
+ 	}
+ 	encodingMismatch(path) {
+-		return /* @__PURE__ */ new Error(`session artifact ${JSON.stringify(path)} uses ${logSuffix(this.oppositeCompression())}, but this backend is configured for compression ${JSON.stringify(this.compression)}; use a separate root or select the matching compression mode`);
++		return new SessionFormatUnsupportedError(`session artifact ${JSON.stringify(path)} uses ${logSuffix(this.oppositeCompression())}, but this backend is configured for compression ${JSON.stringify(this.compression)}; use a separate root or select the matching compression mode`, { kind: "jsonl", path });
+ 	}
+ 	legacyLayout(path) {
+-		return /* @__PURE__ */ new Error(`session artifact ${JSON.stringify(path)} uses the unsupported flat-file layout; use a separate root or move it into a project/session directory before loading`);
++		return new SessionFormatUnsupportedError(`session artifact ${JSON.stringify(path)} uses the unsupported flat-file layout; use a separate root or move it into a project/session directory before loading`, { kind: "jsonl", path });
+ 	}
+ 	async exists(path) {
+ 		try {

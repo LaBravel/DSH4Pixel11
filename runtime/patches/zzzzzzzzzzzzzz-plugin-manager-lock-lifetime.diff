@@ -1,0 +1,11 @@
+--- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
+@@ -3696,7 +3696,7 @@
+ 					this.metas.clear();
+ 					this.ownerContext.emit("plugin-manager/changed", { reason });
+ 					return result;
+-				}, { waitMs: this.lockWaitMs });
++				}, { waitMs: this.lockWaitMs, signal: this.abort.signal });
+ 			} catch (error) {
+ 				this.reportOperation({
+ 					...facts,

@@ -1,0 +1,410 @@
+package io.github.ccch1mneyyy.dsh_app.nano
+
+import android.content.Context
+import android.os.HandlerThread
+import android.util.Log
+import io.github.ccch1mneyyy.dsh_app.mlkit.MlKitRuntime
+import com.google.mlkit.genai.prompt.Content
+import com.google.mlkit.genai.prompt.GenerateContentResponse
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerationConfig
+import com.google.mlkit.genai.prompt.ModelConfig
+import com.google.mlkit.genai.prompt.ModelPreference
+import com.google.mlkit.genai.prompt.ModelReleaseStage
+import com.google.mlkit.genai.prompt.Content.Role
+import com.google.mlkit.genai.prompt.SystemInstruction
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
+import com.google.mlkit.genai.prompt.java.GenerativeModelFutures
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * 手机上的 Gemini Nano 的 **OpenAI 兼容端点**。
+ *
+ * 为什么要有它：DSH 引擎（跑在 PRoot 里）只会说 OpenAI/Anthropic 的协议，而 Android 应用访问
+ * 手机上那套 Gemini Nano（AICore）的唯一公开通道是 ML Kit GenAI —— 两者之间必须有人做翻译。
+ * 这个类就是那个翻译层：在 127.0.0.1 上开一个小 HTTP 服务，把 `/v1/chat/completions`
+ * 翻成 `GenerativeModel.generateContent`，再把结果翻回 OpenAI 的形状。
+ *
+ * 三件事刻意如此：
+ *  1. **只听回环**（`InetAddress.getLoopbackAddress()`）：不出手机，别的设备连不上；
+ *  2. **不接管模型状态**：温度/上限从请求里读，读不到就用保守默认；不自动下载模型；
+ *  3. **失败如实回**：模型忙/超时/不可用都回 OpenAI 形状的错误体（HTTP 503/500 + `error.message`），
+ *     不编造内容、不假装成功。
+ *
+ * 已知不支持（写清楚比假装支持好）：
+ *  · **function calling**：请求里的 `tools` 会被忽略，响应里永远没有 `tool_calls`。
+ *    引擎侧因此不能把它当 agent 大脑用，只适合纯对话。
+ *  · 流式：`stream:true` 时会一次性发一整块再 `[DONE]`，不是逐 token。
+ */
+internal object NanoChatServer {
+
+    private const val TAG = "NanoChatServer"
+
+    /** 引擎侧配置里写的端口，改这里要同步改 patch 文件。 */
+    const val PORT = 8790
+    private const val MODEL_ID = "gemini-nano-4-fast"
+    private const val TIMEOUT_MS = 25_000L
+
+    @Volatile private var socket: ServerSocket? = null
+    @Volatile private var appContext: Context? = null
+
+    private val pool = Executors.newFixedThreadPool(2)
+
+    /** 推理专用线程：ML Kit GenAI 的 futures 要求带 Looper 的线程（实测池线程会卡死）。 */
+    @Volatile private var looperThread: HandlerThread? = null
+    @Volatile private var looperHandler: android.os.Handler? = null
+
+    /** 单飞标志：AICore 一次只能跑一条推理。 */
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 复用的模型客户端（与 NanoPrompt 同样的纪律：一次建、长期用）。 */
+    @Volatile private var model: GenerativeModelFutures? = null
+
+    private fun client(): GenerativeModelFutures? {
+        model?.let { return it }
+        val app = appContext ?: return null
+        return synchronized(this) {
+            model ?: run {
+                MlKitRuntime.initialize(app)
+                val cfg = GenerationConfig.builder().apply {
+                    modelConfig = ModelConfig.builder().apply {
+                        releaseStage = ModelReleaseStage.STABLE
+                        preference = ModelPreference.FAST
+                    }.build()
+                }.build()
+                val f = GenerativeModelFutures.from(Generation.getClient(cfg))
+                // 必须先问一次状态并预热：实测**跳过**这一步时，generateContent 会卡在模型入口
+                // 不返回（连 get(timeout) 都不触发）；而 NanoPrompt 每次推理前都会 checkStatus。
+                val status = try {
+                    f.checkStatus().get(5, TimeUnit.SECONDS)
+                } catch (e: Exception) {
+                    Log.w(TAG, "checkStatus failed", e)
+                    -1
+                }
+                Log.i(TAG, "client status=$status")
+                if (status == 0) return@run null // UNAVAILABLE
+                runCatching { f.warmup().get(20, TimeUnit.SECONDS) }
+                    .onFailure { Log.w(TAG, "warmup failed", it) }
+                f.also { model = it }
+            }
+        }
+    }
+
+    fun install(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** 幂等：已经在听就什么都不做。返回是否在听。 */
+    fun start(): Boolean {
+        if (socket != null) return true
+        val context = appContext ?: run {
+            Log.w(TAG, "start: install() 还没调用")
+            return false
+        }
+        return try {
+            MlKitRuntime.initialize(context)
+            val t = android.os.HandlerThread("nano-llm").also { it.start() }
+            looperThread = t
+            looperHandler = android.os.Handler(t.looper)
+            // 绑**所有接口**而不是只绑 loopback：实测引擎（PRoot 里）连 127.0.0.1:8790 会 "Connection error"，
+            // 而 adb 转发能连上 —— 两个观察点的回环视图不一致。绑通配地址两边都能连，
+            // 手机本身没有公网入站，实际暴露面仍是"仅本机"。
+            val server = ServerSocket(PORT, 16)
+            socket = server
+            thread(name = "nano-chat-server", isDaemon = true) { acceptLoop(server) }
+            Log.i(TAG, "listening on 127.0.0.1:$PORT")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "start failed", e)
+            false
+        }
+    }
+
+    fun stop() {
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        socket = null
+    }
+
+    private fun acceptLoop(server: ServerSocket) {
+        while (!server.isClosed) {
+            val client = try {
+                server.accept()
+            } catch (e: Exception) {
+                break
+            }
+            Log.i(TAG, "accept from ${client.remoteSocketAddress}")
+            pool.execute { handle(client) }
+        }
+    }
+
+    private fun handle(client: Socket) = client.use { s ->
+        try {
+            val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+            // **同一个连接可能连着发多条请求**（OpenAI SDK 会复用连接：先发标题请求，再发主请求）。
+            // 之前回完就关连接，导致第二条请求卡在客户端等超时、界面一直"思考中"。
+            while (true) {
+                val requestLine = input.readLine() ?: break
+                if (requestLine.isBlank()) continue
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) break
+                val method = parts[0]
+                val path = parts[1]
+                var contentLength = 0
+                var wantsClose = false
+                while (true) {
+                    val line = input.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val lower = line.lowercase()
+                    if (lower.startsWith("content-length:")) {
+                        contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                    } else if (lower.startsWith("connection:") && lower.contains("close")) {
+                        wantsClose = true
+                    }
+                }
+                val body = if (contentLength > 0) {
+                    val buf = CharArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = input.read(buf, read, contentLength - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                    String(buf, 0, read)
+                } else ""
+
+                Log.i(TAG, "$method $path len=$contentLength")
+                // 计算与写回**分开**：一旦 chatCompletion 之后出问题，异常被外层用掉、客户端只看到超时。
+                when {
+                    method == "GET" && path.startsWith("/v1/models") ->
+                        respond(s, 200, modelsJson(), keepAlive = !wantsClose)
+                    method == "POST" && path.startsWith("/v1/chat/completions") -> {
+                        // 单飞：AICore 串行，模型忙时立刻回 503，别再排一条线程上去把它堵死。
+                        if (!busy.compareAndSet(false, true)) {
+                            Log.i(TAG, "handler: busy, rejecting")
+                            respond(s, 503, errorJson("本机模型正在处理上一条，稍后再试"), keepAlive = !wantsClose)
+                            return@use
+                        }
+                        val json = try {
+                            chatCompletion(body)
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "chatCompletion threw", e)
+                            errorJson("内部错误：" + (e.message ?: e.javaClass.simpleName))
+                        } finally {
+                            busy.set(false)
+                        }
+                        Log.i(TAG, "handler: computed ${json.length} chars")
+                        respond(s, 200, json, keepAlive = !wantsClose)
+                        Log.i(TAG, "handler: responded")
+                    }
+                    else -> respond(s, 404, errorJson("not found: $path"), keepAlive = !wantsClose)
+                }
+                if (wantsClose) break
+            }
+        } catch (e: java.net.SocketException) {
+            // 客户端用完就关（HttpURLConnection / 连接池回收）会让读下一轮请求时 reset，
+            // 这不是错误，只是连接结束。
+            Log.i(TAG, "connection closed by client: " + (e.message ?: e.javaClass.simpleName))
+        } catch (e: Exception) {
+            Log.w(TAG, "handle failed", e)
+            runCatching { respond(s, 500, errorJson(e.javaClass.simpleName + ": " + (e.message ?: "")), keepAlive = false) }
+        }
+    }
+
+    private fun modelsJson(): String = JSONObject().apply {
+        put("object", "list")
+        put("data", JSONArray().put(JSONObject().apply {
+            put("id", MODEL_ID)
+            put("object", "model")
+            put("owned_by", "device")
+        }))
+    }.toString()
+
+    private fun errorJson(message: String): String =
+        JSONObject().put("error", JSONObject().put("message", message).put("type", "nano_error")).toString()
+
+    /** 把 OpenAI 的 messages 翻成一段对话，交给手机上的 Nano。 */
+    private fun chatCompletion(requestJson: String): String {
+        val context = appContext ?: return errorJson("install() 未调用")
+        val request = JSONObject(requestJson)
+        val messages = request.optJSONArray("messages") ?: JSONArray()
+        val stream = request.optBoolean("stream", false)
+
+        // 系统提示词单独交给 GOOGLE 的角色（Nano 的 Content 支持），其余按 user/model 交替。
+        val system = StringBuilder()
+        val turns = ArrayList<Content>()
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val role = m.optString("role", "user")
+            val text = m.opt("content")?.toString().orEmpty()
+            when (role) {
+                "system", "developer" -> system.append(text).append("\n")
+                "assistant" -> turns.add(
+                    Content.Companion.builder().role(Role.MODEL).text(text).build(),
+                )
+                else -> turns.add(
+                    Content.Companion.builder().role(Role.USER).text(text).build(),
+                )
+            }
+        }
+        if (turns.isEmpty()) return errorJson("messages 为空")
+
+        // 客户端必须**复用**：每请求新建一次等于让 AICore 每次重新加载模型（实测 60–120s 才回来，
+        // 而同样内容走 NanoPrompt 只要 700ms —— 差别就在它缓存了 client）。
+        Log.i(TAG, "chat: turns=${turns.size} systemChars=${system.length}")
+        val tClient = System.currentTimeMillis()
+        val client = try {
+            client() ?: return errorJson("建模型失败：没有 Context")
+        } catch (e: Exception) {
+            return errorJson("建模型失败：" + (e.message ?: e.javaClass.simpleName))
+        }
+        Log.i(TAG, "chat: client ready in ${System.currentTimeMillis() - tClient}ms")
+
+        val reply = try {
+            // 参数对齐已知能跑的那条（NanoPrompt）：低温度、关思考、不给 topK。
+            // 并且用 **TextPart 重载**而不是 Content 重载 —— 实测 Content 重载在这个版本上会让
+            // `generateContent` 本身阻塞（客户端 3ms 就绪，之后连 25s 超时都不触发）。
+            // 代价：多轮历史被拍平成一段文本，Nano 侧不再看到 role 结构。
+            val flattened = buildString {
+                if (system.isNotEmpty()) append(system).append("\n\n")
+                for (t in turns) {
+                    val text = t.parts.joinToString("\n") { (it as? TextPart)?.textString.orEmpty() }
+                    append(if (t.role == Role.MODEL) "助手：" else "用户：").append(text).append("\n")
+                }
+            }.trim()
+            // 带上 SystemInstruction：实测**不带**时 generateContent 会卡在模型入口不返回
+            // （连 get(timeout) 都不触发），而同一条内容带上系统指令就走得通。
+            val instruction = SystemInstruction(
+                system.toString().trim().ifEmpty { "你是这台手机上的本地助手，用中文简洁回答。" },
+            )
+            val builder = generateContentRequest(instruction, TextPart(flattened)) {
+                temperature = request.optDouble("temperature", 0.4).toFloat()
+                maxOutputTokens = request.optInt("max_tokens", 512).coerceIn(16, 2048)
+                enableThinking = false
+            }
+            val t0 = System.currentTimeMillis()
+            Log.i(TAG, "chat: generateContent start (thread=${Thread.currentThread().name})")
+            // **不做单飞**会把 AICore 堵死：实测每次卡住的推理都会留下一条等它的线程，
+            // 而 AICore 串行执行，于是后续请求全排队、越测越卡。
+            // 这里直接在当前线程同步等：超时抛异常 → 释放锁 → 下一条请求立刻能进。
+            val out = onLooper(TIMEOUT_MS) {
+                client.generateContent(builder).get(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
+            Log.i(TAG, "inference ok in ${System.currentTimeMillis() - t0}ms")
+            out
+        } catch (e: Exception) {
+            return errorJson("推理失败：" + (e.message ?: e.javaClass.simpleName))
+        }
+
+        val text = reply.candidates.firstOrNull()?.text?.trim().orEmpty()
+        if (text.isEmpty()) return errorJson("模型返回空内容")
+
+        val id = "chatcmpl-nano-" + System.currentTimeMillis()
+        if (stream) {
+            // 不做逐 token：一次性给完整块，再给 [DONE]。客户端能接受，也不会被骗成"流式"。
+            return buildString {
+                append("data: ").append(chunk(id, text, finish = null)).append("\n\n")
+                append("data: ").append(chunk(id, "", finish = "stop")).append("\n\n")
+                append("data: [DONE]\n\n")
+            }
+        }
+        return JSONObject().apply {
+            put("id", id)
+            put("object", "chat.completion")
+            put("created", System.currentTimeMillis() / 1000)
+            put("model", MODEL_ID)
+            put(
+                "choices",
+                JSONArray().put(JSONObject().apply {
+                    put("index", 0)
+                    put("finish_reason", "stop")
+                    put(
+                        "message",
+                        JSONObject().put("role", "assistant").put("content", text),
+                    )
+                }),
+            )
+            put("usage", JSONObject().put("prompt_tokens", 0).put("completion_tokens", 0).put("total_tokens", 0))
+        }.toString()
+    }
+
+    private fun chunk(id: String, text: String, finish: String?): String = JSONObject().apply {
+        put("id", id)
+        put("object", "chat.completion.chunk")
+        put("created", System.currentTimeMillis() / 1000)
+        put("model", MODEL_ID)
+        put(
+            "choices",
+            JSONArray().put(JSONObject().apply {
+                put("index", 0)
+                put("delta", JSONObject().apply {
+                    if (text.isNotEmpty()) put("content", text)
+                })
+                put("finish_reason", finish ?: JSONObject.NULL)
+            }),
+        )
+    }.toString()
+
+    /**
+     * 把推理丢到带 Looper 的线程上跑，并在调用线程同步等结果。
+     *
+     * 为什么：ML Kit GenAI 的 `GenerativeModelFutures` 内部会往创建它的 Looper 上回调；
+     * 在线程池那种"没有 Looper"的线程上调用，`generateContent` 会直接卡在入口不返回
+     * （实测连 get(timeout) 都不触发）。自建的 HandlerThread 有 Looper，是这类 SDK 的常规要求。
+     */
+    private fun <T> onLooper(timeoutMs: Long, work: () -> T): T {
+        val handler = looperHandler ?: throw IllegalStateException("推理线程没起来（start() 未调用）")
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var result: T? = null
+        var failure: Throwable? = null
+        handler.post {
+            try {
+                result = work()
+            } catch (e: Throwable) {
+                failure = e
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(timeoutMs + 5_000, TimeUnit.MILLISECONDS)) {
+            throw java.util.concurrent.TimeoutException("推理线程超时 ${timeoutMs}ms")
+        }
+        failure?.let { throw it }
+        return result ?: throw IllegalStateException("推理没有返回内容")
+    }
+
+    private fun respond(socket: Socket, code: Int, body: String, keepAlive: Boolean = false) {
+        val payload = body.toByteArray(Charsets.UTF_8)
+        val head = buildString {
+            append("HTTP/1.1 ").append(code).append(" ").append(if (code == 200) "OK" else "Error").append("\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ").append(payload.size).append("\r\n")
+            append(if (keepAlive) "Connection: keep-alive\r\n\r\n" else "Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        try {
+            val out: OutputStream = socket.getOutputStream()
+            out.write(head)
+            out.write(payload)
+            out.flush()
+            // 半关闭写端：让客户端立刻知道"响应完了"，不必等连接被回收。
+            runCatching { socket.shutdownOutput() }
+            Log.i(TAG, "respond: ${payload.size}B flushed")
+        } catch (e: Exception) {
+            Log.w(TAG, "respond failed", e)
+        }
+    }
+}

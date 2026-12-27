@@ -1,0 +1,31 @@
+--- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
+@@ -3072,7 +3072,7 @@
+ 					...preserveSelection ? { preserveSelection: true } : {},
+ 					...registry === void 0 ? {} : { registry },
+ 					...requestId === void 0 ? {} : { requestId }
+-				}));
++				}, this.ownerContext.get("hmr") === void 0 ? { name, version: from } : void 0));
+ 				return approved === void 0 ? result : {
+ 					...result,
+ 					approvedBuilds: approved
+@@ -3369,7 +3369,8 @@
+ 		* the pending build scripts to allow, whether to save an exact dependency, and the registry asked first.
+ 		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
+ 		*/
+-		installBundle(spec, options) {
++		// expectedInstalled is an internal update precondition, not a Remote option.
++		installBundle(spec, options, expectedInstalled) {
+ 			const requestId = options?.requestId;
+ 			const control = {
+ 				abort: new AbortController(),
+@@ -3391,6 +3392,9 @@
+ 				if (spec.trim() === "" || spec.startsWith("-")) throw new ManagementFailure("invalid-spec");
+ 				if (stopped()) throw new InstallCancelledError();
+ 				const before = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
++				if (expectedInstalled !== void 0 && (!Object.hasOwn(before, expectedInstalled.name) || bundleManifest(expectedInstalled.name, this.profile.dir, this.profile.installAnchor)?.version !== expectedInstalled.version)) {
++					throw new Error(`Bundle ${expectedInstalled.name} changed while checking the update from ${expectedInstalled.version}. Check its current version before updating again.`);
++				}
+ 				const known = specPackageName(spec, before, this.profile.dir);
+ 				if (this.ownerContext.get("hmr") !== void 0 && known !== void 0 && Object.hasOwn(before, known)) throw new ManagementFailure("already-installed");
+ 				if (options?.approvedBuilds !== void 0) {

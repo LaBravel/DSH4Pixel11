@@ -1,0 +1,11 @@
+--- a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
++++ b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
+@@ -252,7 +252,7 @@
+ 			...newMap
+ 		});
+ 		await Promise.all(ids.map(async (id) => {
+-			if (newMap[id]) await this.create(newMap[id]).catch((error) => {
++			if (Object.hasOwn(newMap, id)) await this.create(newMap[id]).catch((error) => {
+ 				this.ctx.logger.error(error);
+ 			});
+ 			else this.remove(id);

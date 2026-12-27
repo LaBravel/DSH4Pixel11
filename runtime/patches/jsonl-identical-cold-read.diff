@@ -1,0 +1,26 @@
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -2946,6 +2946,13 @@
+ 	}
+ 	/** Decode and memoize one already-stable current physical snapshot. */
+ 	async decodeStoredLog(path, expectedId, buffer, revision, signal) {
++		const cached = this.coldLogMemo.get(expectedId);
++		if (cached?.revision === revision && cached.encodedSource?.path === path && cached.encodedSource.bytes.deref()?.equals(buffer)) {
++			await this.assertStoredIdentity(path, SESSION_FORMAT_VERSION, cached.meta, expectedId, signal);
++			signal?.throwIfAborted();
++			this.memoizeStoredLog(expectedId, cached);
++			return cached;
++		}
+ 		let parsed;
+ 		try {
+ 			if (this.compression === "zstd") parsed = await this.readZstdPrefix(buffer, signal);
+@@ -2980,7 +2987,8 @@
+ 			status: "current",
+ 			...rest,
+ 			...freezeStoredEvents(events),
+-			revision
++			revision,
++			encodedSource: parsed.tornTruncateTo === void 0 && path === location.path ? { path, bytes: new WeakRef(buffer) } : void 0
+ 		};
+ 		this.memoizeStoredLog(expectedId, stored);
+ 		return stored;

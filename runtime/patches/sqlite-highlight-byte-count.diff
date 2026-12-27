@@ -1,0 +1,40 @@
+--- a/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js
+@@ -973,6 +973,7 @@
+         CAST(pd.time AS INTEGER) AS time,
+         pd.surface AS surface,
+         highlight(persisted_docs, 0, ?, ?) AS marked_text,
++        length(CAST(pd.text AS BLOB)) AS source_bytes,
+         CAST(pd.codepoint_length AS INTEGER) AS document_length
+       FROM persisted_docs AS pd
+       JOIN persisted_sessions AS ps ON ps.id = pd.session_id
+@@ -996,16 +997,14 @@
+         CAST(ld.time AS INTEGER) AS time,
+         ld.surface AS surface,
+         highlight(live_docs, 0, ?, ?) AS marked_text,
++        length(CAST(ld.text AS BLOB)) AS source_bytes,
+         CAST(ld.codepoint_length AS INTEGER) AS document_length
+       FROM temp.live_docs AS ld
+       JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
+       WHERE live_docs MATCH ?
+     ), matched AS (
+       SELECT *,
+-        (
+-          length(CAST(marked_text AS BLOB))
+-          - length(CAST(replace(marked_text, ?, '') AS BLOB))
+-        ) / ? AS match_count
++        (length(CAST(marked_text AS BLOB)) - source_bytes) / (? + ?) AS match_count
+       FROM candidates
+     )` };
+ }
+@@ -1021,8 +1020,8 @@
+ 		"﷐",
+ 		"﷑",
+ 		expression,
+-		"﷐",
+-		Buffer.byteLength("﷐", "utf8")
++		Buffer.byteLength("﷐", "utf8"),
++		Buffer.byteLength("﷑", "utf8")
+ 	];
+ }
+ function observeLive(session, fingerprints) {

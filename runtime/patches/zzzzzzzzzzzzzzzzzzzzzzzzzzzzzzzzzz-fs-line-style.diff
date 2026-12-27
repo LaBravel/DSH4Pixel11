@@ -1,0 +1,13 @@
+--- a/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
+@@ -89,6 +89,10 @@
+ 	const normalize = (text) => text.replaceAll("\r\n", "\n");
+ 	const crlfOf = (raw) => {
+ 		const sample = raw.slice(0, 4096);
++		if (!sample.includes("\n")) {
++			const firstNewline = raw.indexOf("\n", sample.length);
++			return firstNewline > 0 && raw[firstNewline - 1] === "\r";
++		}
+ 		const crlf = sample.split("\r\n").length - 1;
+ 		return crlf > sample.split("\n").length - 1 - crlf;
+ 	};

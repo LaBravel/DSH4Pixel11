@@ -1,0 +1,39 @@
+# dsh-go: retain no-clobber creation when Android shared storage rejects hard links.
+# Exclusive direct creation can expose partial content; failures retain the target.
+# Node open("wx") includes O_CREAT | O_EXCL; rename would clobber a competitor.
+--- a/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
+@@ -283,7 +283,23 @@
+ 			if (options.createIfAbsent === true) try {
+ 				await (hooks.linkFile ?? fs.link)(tempPath, path);
+ 			} catch (error) {
+-				await guardedCreateFailure(error, path, display);
++				if (!["EPERM", "EXDEV", "ENOTSUP", "EMLINK"].includes(codeOf(error))) await guardedCreateFailure(error, path, display);
++				check();
++				handle = await fs.open(path, "wx", 384).catch((openError) => guardedCreateFailure(openError, path, display));
++				try {
++					await handle.chmod(384);
++					await handle.writeFile(content, {
++						...typeof content === "string" ? { encoding: "utf8" } : {},
++						...cancellable && env.signal !== void 0 ? { signal: env.signal } : {}
++					});
++					await handle.sync();
++					if (mode !== void 0) await handle.chmod(mode);
++					await handle.close();
++					handle = void 0;
++				} catch (writeError) {
++					// Do not unlink by path: another writer may have replaced the file we opened.
++					throw fail(abortError(writeError) ? "FS_ABORTED" : "FS_IO_ERROR", `cannot finish creating "${display}": ${messageOf(writeError)}; file may be incomplete`, writeError);
++				}
+ 			}
+ 			else if (platform === "win32" && existingDestination && hooks.replaceFile !== void 0) try {
+ 				await hooks.replaceFile(path, tempPath);
+@@ -301,7 +317,7 @@
+ 			if (handle !== void 0) try {
+ 				await handle.close();
+ 			} catch (closeError) {
+-				failure = fail("FS_NOT_FOUND", `write failed (${messageOf(failure)}) and temp close failed (${messageOf(closeError)})`, failure);
++				failure = fail("FS_NOT_FOUND", `write failed (${messageOf(failure)}) and file close failed (${messageOf(closeError)})`, failure);
+ 			}
+ 			if (!stagingCreated) throw failure;
+ 			try {

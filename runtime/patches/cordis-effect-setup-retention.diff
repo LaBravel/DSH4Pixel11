@@ -1,0 +1,10 @@
+--- a/node_modules/@deepseek-ai/cordis/lib/index.js
++++ b/node_modules/@deepseek-ai/cordis/lib/index.js
+@@ -580,6 +580,7 @@
+ 		removeWrapper = this._disposables.push(wrapper);
+ 		try {
+ 			task = this._execute(runner);
++			runner.execute = runner.getOuterStack = void 0;
+ 		} catch (reason) {
+ 			executing = false;
+ 			setupFailed = true;

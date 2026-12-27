@@ -1,0 +1,11 @@
+{
+  "modeSheetTitle": "Connect to",
+  "modeKeyTooltip": "Local / Remote",
+  "modeWork": "Local",
+  "modeWorkSubtitle": "The engine runs on this phone",
+  "modeCompanionShort": "Remote",
+  "modeTavernSubtitle": "A DSH on another machine",
+  "modeStartup": "Connect on launch",
+  "modeRemoteSubtitle": "A DSH on another machine",
+  "modeLocalSubtitle": "The engine runs on this phone"
+}

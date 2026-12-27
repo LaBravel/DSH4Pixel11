@@ -1,0 +1,15 @@
+--- a/node_modules/@deepseek-ai/libreoffice-kit/lib/worker.js
++++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/worker.js
+@@ -655,8 +655,10 @@
+ 	const pdf = extension === "pdf";
+ 	let idleReady = false;
+ 	const factory = require(engine.loader);
+-	const raw = readFileSync(engine.data);
+-	const data = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
++	const data = (() => {
++		const raw = readFileSync(engine.data);
++		return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
++	})();
+ 	let module;
+ 	let office = 0;
+ 	let document = 0;

@@ -1,0 +1,21 @@
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -1351,12 +1351,13 @@
+ 		this.notifyGraphChanged();
+ 	}
+ 	/** Match an exact current-revision package-local chunk URL without reading its file. */
+-	chunkRequest(requestUrl) {
+-		const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`;
++	chunkRequest({ pathname, search }) {
++		const resourceUrl = `${pathname}${search}`;
++		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
+ 		for (const record of this.table.values()) {
+-			const prefix = `/plugins/${record.entry.id}/`;
+-			if (!requestUrl.pathname.startsWith(prefix)) continue;
+-			const requested = requestUrl.pathname.slice(prefix.length);
++			const id = `${record.entry.id}`;
++			if (!path.startsWith(id) || path[id.length] !== "/") continue;
++			const requested = path.slice(id.length + 1);
+ 			const sourceMap = requested.endsWith(".map");
+ 			const fileName = sourceMap ? requested.slice(0, -4) : requested;
+ 			if (!CLIENT_CHUNK_FILE.test(fileName) || fileName === "client.node.js" || fileName.startsWith("client.node.")) return void 0;

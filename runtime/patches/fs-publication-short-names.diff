@@ -1,0 +1,34 @@
+# dsh-go: avoid extending the destination basename in temporary components.
+--- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
+@@ -102,7 +102,7 @@
+ * @returns the directory name, relative to the target's directory.
+ */
+ function stagingDirectoryName(path) {
+-	return `.${basename(path)}.${process.pid}.${randomUUID()}.tmpdir`;
++	return `.${process.pid}.${randomUUID()}.tmpdir`;
+ }
+ /**
+ * The staged file inside {@link stagingDirectoryName}.
+@@ -110,7 +110,7 @@
+ * @returns the file name, relative to the staging directory.
+ */
+ function stagingFileName(path) {
+-	return `${basename(path)}.tmp`;
++	return "file.tmp";
+ }
+ /**
+ * Run one shared file operation on this machine. Win32 security-preserving replacement and this process's staging
+--- a/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js
+@@ -254,8 +254,8 @@
+ 			throw writeFailure(display, error);
+ 		}
+ 		check();
+-		const stagingDir = P.join(directory, hooks.tempDirName?.(path) ?? `.${P.basename(path)}.${Date.now().toString(36)}${Math.random().toString(36).slice(2)}.tmpdir`);
+-		const tempPath = P.join(stagingDir, hooks.tempName?.(path) ?? `${P.basename(path)}.tmp`);
++		const stagingDir = P.join(directory, hooks.tempDirName?.(path) ?? `.${Date.now().toString(36)}${Math.random().toString(36).slice(2)}.tmpdir`);
++		const tempPath = P.join(stagingDir, hooks.tempName?.(path) ?? "file.tmp");
+ 		const removeStagingDir = hooks.removeStagingDir ?? ((dir) => fs.rm(dir, {
+ 			recursive: true,
+ 			force: true

@@ -1,0 +1,15 @@
+--- a/node_modules/@deepseek-ai/dsh-util-time/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-util-time/lib/index.js
+@@ -894,9 +894,10 @@
+ 	}
+ 	return Date.UTC(year, month - 1, day, hour, minute, second);
+ }
+-/** Split the input into its trimmed DTSTART and RRULE lines. */
++/** Split the input into its trimmed DTSTART and RRULE lines. A local model can send the
++ * line break as a literal "\n" (backslash + n): treat it as a newline too. */
+ function recurrenceLines(value) {
+-	const [startLine, ruleLine, ...rest] = value.replaceAll("\r\n", "\n").trim().split("\n").map((line) => line.trim()).filter(Boolean);
++	const [startLine, ruleLine, ...rest] = value.replaceAll("\\n", "\n").replaceAll("\r\n", "\n").trim().split("\n").map((line) => line.trim()).filter(Boolean);
+ 	if (startLine === void 0 || ruleLine === void 0 || rest.length > 0 || !startLine.startsWith("DTSTART") || !ruleLine.startsWith("RRULE:")) throw new RecurrenceInputError("syntax", "rrule must contain one DTSTART line followed by one RRULE line.");
+ 	return [startLine, ruleLine];
+ }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pet widget (companion/CompanionWidget.kt): transparent 2x2 cell playing the selected pet's
+     pixel animation. One tap just opens the app; the widget carries no other action. -->
+<resources>
+    <string name="companion_widget_label">Desktop pet</string>
+    <string name="companion_widget_description">Desktop pet</string>
+    <string name="companion_widget_name">Whale girl</string>
+    <string name="companion_widget_waiting">Waiting for you</string>
+    <string name="companion_widget_asleep">Asleep</string>
+</resources>

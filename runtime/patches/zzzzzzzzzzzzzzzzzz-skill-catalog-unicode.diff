@@ -1,0 +1,14 @@
+--- a/node_modules/@deepseek-ai/dsh-tool-skill/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tool-skill/lib/index.js
+@@ -1029,7 +1029,10 @@
+ }
+ function catalogDescription(value, maxLength) {
+ 	const normalized = value.replaceAll(/\s+/g, " ").trim();
+-	return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 3)}...`;
++	if (normalized.length <= maxLength) return normalized;
++	let end = maxLength - 3;
++	if (/[\uD800-\uDBFF]/.test(normalized.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(normalized.charAt(end))) end -= 1;
++	return `${normalized.slice(0, end)}...`;
+ }
+ function assertPositiveInteger(name, value, minimum = 1) {
+ 	if (!Number.isInteger(value) || value < minimum) throw new Error(`tool-skill: ${name} must be an integer greater than or equal to ${minimum}`);
