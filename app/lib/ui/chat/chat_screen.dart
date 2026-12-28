@@ -49,7 +49,7 @@ import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/usage_state.dart';
 import '../../state/voice_input.dart';
-import '../../state/voice_model_state.dart';
+import '../../state/streaming_asr_model_state.dart';
 import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -403,12 +403,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _voice = ref.read(voiceInputControllerProvider);
     // Spoken words land in this page's composer (its mentions, its caret).
     _voice.bindComposer(_input);
-    // A download or deletion changes capabilities without replacing the host.
-    ref.listenManual(voiceModelProvider.select((s) => s.status == VoiceModelStatus.ready), (_, _) {
-      if (mounted && (ref.read(activeConnectionProvider).value?.isLocal ?? false)) {
-        unawaited(_voice.refreshAfterModelChange());
-      }
-    });
+    // A download or deletion of the streaming model changes what dictation
+    // can use without replacing the host.
+    ref.listenManual(
+      streamingAsrModelProvider.select((s) => s.status == StreamingAsrModelStatus.ready && !s.blocked),
+      (_, _) {
+        if (mounted) unawaited(_voice.refresh());
+      },
+    );
     _draftKey = ref.read(currentSessionProvider) ?? 'new';
     _draftStore = ref.read(draftStoreProvider.notifier);
     // Start reading what earlier sessions still owe before the first send.

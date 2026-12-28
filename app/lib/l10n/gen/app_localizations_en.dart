@@ -30259,7 +30259,8 @@ class L10nEn extends L10n {
   String get voiceModeSystemHint => 'Use the recognition service selected on this phone';
 
   @override
-  String get voiceModeEngineHint => 'Recognizes speech with the engine’s voice model';
+  String get voiceModeEngineHint =>
+      'Recognizes speech with the downloaded voice model (Chinese + English, the one live captions use)';
 
   @override
   String get voiceFallbackStarted => 'Switched to the voice model. Please speak again.';

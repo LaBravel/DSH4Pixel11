@@ -34,6 +34,9 @@ class LiveWords {
   final void Function(Object error)? _onFailure;
   Object? _failure;
   Object? get failure => _failure;
+
+  /// The recognizer's text: after [stop] it has been flushed to the last chunk.
+  String get text => _asr.text;
   StreamSubscription<StreamingPcmReset>? _resets;
   int _reset = 0;
   bool _paused = false;
@@ -194,7 +197,8 @@ class LiveWords {
     _events = null;
     await _pcm.stop();
     await frames?.cancel();
-    await _asr.stop(finalize: false);
+    // Flush the decoder so [text] holds the end of the utterance.
+    await _asr.stop(finalize: true);
     await events?.cancel();
   }
 

@@ -49,6 +49,11 @@ class StreamingAsr {
   final bool inline;
   StreamingAsrDecoder? _inlineDecoder;
   String _inlinePrevious = '';
+  String _inlineText = '';
+
+  /// The latest text of the inline (main-isolate) decoder: after [stop] it is
+  /// the final text of the recording.
+  String get text => _inlineText;
   final _events = StreamController<StreamingAsrEvent>.broadcast();
   Future<void> _tail = Future.value();
   _Worker? _worker;
@@ -151,6 +156,7 @@ class StreamingAsr {
     final run = ++_run;
     _active = false;
     _inlinePrevious = '';
+    _inlineText = '';
     final old = _inlineDecoder;
     _inlineDecoder = null;
     old?.close();
@@ -170,6 +176,7 @@ class StreamingAsr {
     }
     dec.feed(samples);
     final text = dec.text;
+    _inlineText = text;
     if (dec.isEndpoint) {
       if (text.isNotEmpty) _events.add(StreamingAsrFinal(text));
       dec.reset();
@@ -191,6 +198,7 @@ class StreamingAsr {
         if (finalize) {
           dec.finish();
           final text = dec.text;
+          _inlineText = text;
           if (text.isNotEmpty) _events.add(StreamingAsrFinal(text));
         }
       } finally {

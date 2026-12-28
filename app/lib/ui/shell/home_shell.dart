@@ -26,7 +26,6 @@ import '../features/all_features_page.dart';
 import '../notify/background_net_host.dart';
 import '../notify/background_pause_host.dart';
 import '../notify/chat_alert_host.dart';
-import '../notify/voice_model_host.dart';
 import '../plugins/plugins_screen.dart';
 import '../phone/phone_stop_watcher.dart';
 import '../phone/system_actions_host.dart';
@@ -345,8 +344,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           const ResetReceiptHost(),
                         ],
                       ],
-                      // The voice model chosen during setup: download, resume, ready / failed notices (draws nothing).
-                      const VoiceModelHost(),
                       // App links / shared files: routes them to their feature (draws nothing).
                       const LinkHost(),
                       // Plugin `.dshgo` files opened with the app: registers the file handler.

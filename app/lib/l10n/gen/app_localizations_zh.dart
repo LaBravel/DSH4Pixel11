@@ -28664,7 +28664,7 @@ class L10nZh extends L10n {
   String get voiceModeSystemHint => '使用手机设置中的识别服务';
 
   @override
-  String get voiceModeEngineHint => '用引擎里的语音模型识别';
+  String get voiceModeEngineHint => '用下载的语音模型识别（中英文，与实时字幕同一个模型）';
 
   @override
   String get voiceFallbackStarted => '已改用语音模型，请再说一次';

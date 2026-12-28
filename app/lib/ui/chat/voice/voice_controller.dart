@@ -1,8 +1,8 @@
-// Composer dictation. Automatic mode prefers the engine's voice model when it is
-// ready (the on-device SenseVoice model, voice settings); otherwise the system
-// service, retried once with engine transcription after a non-user service
-// failure. Audio is recorded again; the system service's earlier audio is never
-// claimed to be recoverable.
+// Composer dictation. Automatic mode prefers the downloaded streaming voice
+// model when it is ready (it also draws live words into the draft); otherwise
+// the system service, retried once with the voice model after a non-user
+// service failure. Audio is recorded again; the system service's earlier audio
+// is never claimed to be recoverable.
 //
 // One controller serves both the chat composer and the assistant overlay
 // (state/voice_input.dart): there is one microphone, whoever started it.
@@ -60,15 +60,6 @@ String voiceErrorText(int code) => switch (code) {
   _ => appL10n.voiceErrorUnknown(code),
 };
 
-class _VoiceTarget {
-  const _VoiceTarget(this.client, this.generation, this.catalog);
-  final DshClient client;
-  final MuxGeneration? generation;
-  final SpeechCatalog catalog;
-
-  bool current(DshClient? active) => identical(client, active) && identical(generation, client.mux.generation);
-}
-
 class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoiceInputController({
     TextEditingController? input,
@@ -80,7 +71,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     bool Function()? harmony,
     this._liveWords,
     this.onRecognized,
-    this.requiredProviderId,
     bool observeLifecycle = true,
   }) : _draft = input ?? TextEditingController(),
        _ownsDraft = input == null,
@@ -104,8 +94,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   static Future<VoiceMode> _automatic() async => VoiceMode.auto;
   static bool _noModel() => false;
 
-  /// Optional strict offline provider for the pet foreground fallback.
-  final String? requiredProviderId;
   final VoiceBridge bridge;
   final DshClient? Function() client;
 
@@ -136,8 +124,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   final Object? Function() _inputOwner;
   final Future<VoiceMode> Function() _mode;
 
-  /// The on-device voice model is ready for this host (voice settings):
-  /// automatic mode then records for it instead of trying the phone service.
+  /// The downloaded streaming voice model is installed: automatic mode then
+  /// records for it instead of trying the phone service.
   final bool Function() _modelReady;
 
   /// HarmonyOS: the recogniser is the system's own, so there is none to choose,
@@ -152,6 +140,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Live words are in the draft, not yet replaced by the recording's text.
   bool _liveShown = false;
+
+  /// The streaming recognizer's latest text; becomes the final text.
+  String _liveHeard = '';
   final bool _observing;
   void Function(VoiceMessage message)? onMessage;
 
@@ -160,13 +151,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   final level = ValueNotifier<double>(0);
 
   VoiceCapabilities _caps = VoiceCapabilities.none;
-  _VoiceTarget? _catalog;
-  _VoiceTarget? _target;
   DshClient? _probedClient;
   MuxGeneration? _probedGeneration;
   Future<void>? _refreshing;
   Future<void>? _cancelling;
-  int _catalogProbe = 0;
   bool _disposed = false;
   bool _foreground = true;
   bool _requestingPermission = false;
@@ -184,9 +172,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   int _operation = 0;
   bool _fallbackTried = false;
   bool _switching = false;
-  DshClient? _runClient;
   Object? _runInputOwner;
-  MuxGeneration? _runGeneration;
   StreamSubscription<VoiceEvent>? _events;
   Timer? _finalTimeout;
 
@@ -200,73 +186,25 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoicePhase get phase => _phase;
   bool get active => _phase != VoicePhase.idle;
   VoiceEngine? get engine => _engine;
-  bool get engineReady => _caps.recorder && (_catalog?.current(client()) ?? false);
+  bool get engineReady => _caps.recorder && _modelReady();
   bool get available => _caps.recognizer || engineReady;
 
   bool _current(int operation) => !_disposed && active && operation == _operation;
-  // Phone recognition belongs to the draft, not its Host transport. Starting
-  // before an engine is selected, recording and fallback keep the original link.
-  bool get _hostCurrent => _engine == VoiceEngine.system
-      ? _runInputOwner == _inputOwner()
-      : identical(_runClient, client()) && identical(_runGeneration, _runClient?.mux.generation);
+  // Recognition is local (phone service or the downloaded model), so a run
+  // belongs to the draft, not to its Host transport.
+  bool get _hostCurrent => _runInputOwner == _inputOwner();
   Future<void> refresh() {
     if (_disposed) return Future.value();
     return _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
-  }
-
-  /// A model change must not be absorbed by a probe of its previous state.
-  /// Wait for that probe, without replaying the event onto a replacement host.
-  Future<void> refreshAfterModelChange() async {
-    if (_disposed) return;
-    final c = client();
-    final generation = c?.mux.generation;
-    await _refreshing;
-    if (_disposed || !identical(client(), c) || !identical(c?.mux.generation, generation)) return;
-    await refresh();
   }
 
   Future<void> _refresh() async {
     final caps = await bridge.capabilities();
     if (_disposed) return;
     _caps = caps;
-    final c = client();
-    final generation = c?.mux.generation;
-    _probedClient = c;
-    _probedGeneration = generation;
-    if (!(_catalog?.current(c) ?? false)) _catalog = null;
-    // A working system service must not wait for a slow engine probe. The
-    // fallback and explicit Engine mode probe on demand, including on ROMs
-    // that report a system service which fails as soon as it is called.
-    if (!caps.recognizer && caps.recorder) await _readCatalog(c, generation);
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<_VoiceTarget?> _readCatalog(DshClient? c, MuxGeneration? generation) async {
-    if (c == null || !_caps.recorder || !identical(client(), c) || !identical(c.mux.generation, generation)) {
-      return null;
-    }
-    final probe = ++_catalogProbe;
-    _VoiceTarget? target;
-    try {
-      var catalog = await c.speechCatalog().timeout(const Duration(seconds: 4));
-      if (requiredProviderId case final id?) {
-        final provider = catalog?.providers.where((p) => p.id == id && p.location == 'host-local').firstOrNull;
-        if (provider == null || !provider.usable) return null;
-        catalog = SpeechCatalog(
-          providers: catalog!.providers,
-          providerId: id,
-          language: catalog.language,
-          maxAudioBytes: catalog.maxAudioBytes,
-          maxDurationSeconds: catalog.maxDurationSeconds,
-        );
-      }
-      if (catalog?.selected?.usable ?? false) target = _VoiceTarget(c, generation, catalog!);
-    } catch (_) {
-      // Missing speech bundle, unavailable provider, or disconnected host.
-    }
-    if (_disposed || !identical(client(), c) || !identical(c.mux.generation, generation)) return null;
-    if (probe == _catalogProbe) _catalog = target;
-    return target;
+    _probedClient = client();
+    _probedGeneration = _probedClient?.mux.generation;
+    notifyListeners();
   }
 
   void ensureFresh() {
@@ -297,9 +235,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final operation = ++_operation;
     _fallbackTried = false;
     _switching = false;
-    _runClient = client();
     _runInputOwner = _inputOwner();
-    _runGeneration = _runClient?.mux.generation;
     _setPhase(VoicePhase.starting);
     final VoicePermission permission;
     _requestingPermission = true;
@@ -368,26 +304,20 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _anchorStart = value.selection.isValid ? value.selection.start : value.text.length;
     _anchorEnd = value.selection.isValid ? value.selection.end : value.text.length;
     _heard = '';
+    _liveHeard = '';
     if (system && _runMode == VoiceMode.auto && _caps.recorder && _modelReady()) {
       // The voice model first: phone services on Chinese ROMs report
-      // themselves available and then fail. The engine has the last word; a
-      // stale "ready" leaves the phone service as it was.
-      final target = await _readCatalog(_runClient, _runGeneration);
-      if (!_current(operation)) return;
-      if (target != null) {
-        await _startRecorder(operation, target);
-        return;
-      }
+      // themselves available and then fail.
+      await _startStreaming(operation);
+      return;
     }
     if (!system) {
-      final target = await _readCatalog(_runClient, _runGeneration);
-      if (!_current(operation)) return;
-      if (target == null) {
+      if (!_modelReady()) {
         _finish();
         _say(VoiceMessage(_runMode == VoiceMode.engine ? appL10n.voiceConfigureEngine : _noRecognizer, change: true));
         return;
       }
-      await _startRecorder(operation, target);
+      await _startStreaming(operation);
       return;
     }
     _engine = VoiceEngine.system;
@@ -418,14 +348,15 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     };
   }
 
-  Future<void> _startRecorder(int operation, _VoiceTarget target, {bool fallback = false}) async {
-    if (!_current(operation) || !target.current(client())) return;
-    _target = target;
+  /// Records with the native recorder and recognizes with the downloaded
+  /// streaming model: live words while speaking, its flushed text at the end.
+  Future<void> _startStreaming(int operation, {bool fallback = false}) async {
+    if (!_current(operation)) return;
     _engine = VoiceEngine.engine;
     _switching = false;
     _listen(operation);
     try {
-      await bridge.startRecorder(maxSeconds: (target.catalog.maxSeconds - 1).clamp(1, 600));
+      await bridge.startRecorder(maxSeconds: 600);
     } on PlatformException catch (error) {
       if (_current(operation)) {
         _finish();
@@ -434,10 +365,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (!_current(operation) || _phase != VoicePhase.starting) return;
-    if (!target.current(client())) {
-      await cancel();
-      return;
-    }
     unawaited(_startLive(operation));
     Feel.moment(Haptic.micOn, Cue.micOn);
     _setPhase(VoicePhase.listening);
@@ -446,11 +373,23 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _startLive(int operation) async {
     final live = await _liveWords?.call((words) {
+      if (_current(operation) && words.isNotEmpty) _liveHeard = words;
       if (_current(operation) && _phase == VoicePhase.listening && words.isNotEmpty) {
         if (_apply(words, provisional: true)) _liveShown = true;
       }
     });
-    if (live == null) return;
+    if (live == null) {
+      if (_current(operation) && _phase == VoicePhase.listening) {
+        _finish();
+        _say(
+          VoiceMessage(
+            _runMode == VoiceMode.engine ? appL10n.voiceConfigureEngine : _noRecognizer,
+            change: true,
+          ),
+        );
+      }
+      return;
+    }
     if (_current(operation)) {
       _live = live;
     } else {
@@ -458,10 +397,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void _stopLive() {
+  Future<void>? _stopLive() {
     final live = _live;
     _live = null;
-    if (live != null) unawaited(live.stop());
+    return live?.stop();
   }
 
   Future<void> _fallback(int operation) async {
@@ -484,14 +423,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       _say(VoiceMessage(appL10n.commonEngineUnreachable));
       return;
     }
-    final target = await _readCatalog(_runClient, _runGeneration);
-    if (!_current(operation)) return;
-    if (target == null) {
+    if (!_modelReady()) {
       _finish();
       _say(VoiceMessage(_noRecognizer, change: true));
       return;
     }
-    await _startRecorder(operation, target, fallback: true);
+    await _startStreaming(operation, fallback: true);
   }
 
   Future<void> stop() async {
@@ -499,7 +436,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final operation = _operation;
     Feel.moment(Haptic.micOff, Cue.micOff);
     _setPhase(VoicePhase.transcribing);
-    _stopLive();
+    final live = _live;
+    _live = null;
+    final flushing = live?.stop();
     if (_engine == VoiceEngine.system) {
       _finalTimeout = Timer(const Duration(seconds: 6), () {
         if (!_current(operation) || _engine != VoiceEngine.system) return;
@@ -513,14 +452,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       return;
     }
-    await _transcribe(operation);
-  }
-
-  Future<void> _transcribe(int operation) async {
-    final target = _target;
-    Uint8List? wav;
+    // Streaming-model dictation: end the recorder, let the recognizer flush its
+    // last chunk, then take its text as the result.
     try {
-      wav = await bridge.stop();
+      await bridge.stop();
     } on PlatformException catch (error) {
       if (_current(operation)) {
         _finish();
@@ -528,40 +463,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       return;
     }
+    if (flushing != null) {
+      try {
+        await flushing;
+      } catch (_) {}
+    }
     if (!_current(operation)) return;
-    if (target == null || !target.current(client())) {
-      _finish();
-      _say(VoiceMessage(appL10n.commonEngineUnreachable));
-      return;
-    }
-    if (wav == null || wav.length < 44 + 9600) {
-      _finish();
-      _say(VoiceMessage(appL10n.chatVoiceNotHeard));
-      return;
-    }
-    try {
-      final transcript = await target.client.transcribe(
-        wav,
-        providerId: target.catalog.providerId,
-        language: target.catalog.language,
-      );
-      if (!_current(operation)) return;
-      if (!target.current(client())) {
-        _finish();
-        return;
-      }
-      if (transcript.text.isEmpty) {
-        _finish();
-        _say(VoiceMessage(appL10n.chatVoiceNotHeard));
-        return;
-      }
-      _accepted(transcript.text);
-      _finish();
-    } catch (_) {
-      if (!_current(operation)) return;
-      _finish();
-      _say(VoiceMessage(appL10n.chatVoiceTranscriptionFailed, change: true));
-    }
+    _completeSystem(live?.text ?? _liveHeard);
   }
 
   void _restoreDraft() {
@@ -704,7 +612,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _operation++;
     _requestingPermission = false;
     _switching = false;
-    _target = null;
     _runInputOwner = null;
     _finalTimeout?.cancel();
     _finalTimeout = null;

@@ -20,9 +20,9 @@ import '../voice/streaming_pcm.dart';
 import 'android_features.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'streaming_asr_model_state.dart';
 import 'streaming_asr_state.dart';
 import 'streaming_pcm_state.dart';
-import 'voice_model_state.dart';
 import 'voice_settings.dart';
 import 'voice_state.dart';
 
@@ -33,12 +33,7 @@ final voiceInputControllerProvider = Provider<VoiceInputController>((ref) {
     bridge: ref.read(voiceBridgeProvider),
     mode: () async {
       final mode = await ref.read(voiceSettingsProvider.notifier).ready();
-      if (ref.read(harmonyLocalVoiceProvider)) return voiceModeOnHarmonyLocal(mode);
-      // The engine's voice model lives on this phone's engine only; on a
-      // remote host (DSH Remote) "语音模型" falls back to the phone's own
-      // system recognizer, never to a cloud recognizer.
-      if (mode == VoiceMode.engine && !ref.read(activeHostProvider).isLocal) return VoiceMode.system;
-      return mode;
+      return ref.read(harmonyLocalVoiceProvider) ? voiceModeOnHarmonyLocal(mode) : mode;
     },
     harmony: () => ref.read(operatingSystemProvider) == 'ohos',
     liveWords: (onWords) async {
@@ -54,8 +49,8 @@ final voiceInputControllerProvider = Provider<VoiceInputController>((ref) {
           StreamingPcmSource.dictation,
           onWords,
           trial: chosen.trial,
-          // End of utterance: dictation stops by itself; the final text
-          // still comes from the recognizer chosen in 设置 → 语音.
+          // End of utterance: dictation stops by itself and takes the
+          // recognizer's flushed text as the result.
           onEndpoint: () => unawaited(controller.stop()),
         );
         await live.start();
@@ -65,10 +60,11 @@ final voiceInputControllerProvider = Provider<VoiceInputController>((ref) {
         return null;
       }
     },
-    // The voice model lives in the on-device engine: it counts for that host only.
-    modelReady: () =>
-        (ref.read(activeConnectionProvider).value?.isLocal ?? false) &&
-        ref.read(voiceModelProvider).status == VoiceModelStatus.ready,
+    // The voice model is the downloaded streaming model (app-local, any host).
+    modelReady: () {
+      final model = ref.read(streamingAsrModelProvider);
+      return model.status == StreamingAsrModelStatus.ready && !model.blocked;
+    },
     // The capability probe is async and can finish after a page is gone.
     client: () => ref.read(activeConnectionProvider).value?.client,
     inputOwner: () => ref.read(activeHostProvider),

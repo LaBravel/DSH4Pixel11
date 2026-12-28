@@ -66,7 +66,10 @@ internal object NanoChatServer {
 
     /** 引擎侧配置里写的端口，改这里要同步改 patch 文件。 */
     const val PORT = 8790
-    private const val MODEL_ID = "gemini-nano-4-fast"
+    /** 引擎侧配置里写的模型 id：Fast = AICore 默认的 Gemini Nano 4 Fast（稳定版）。 */
+    private const val FAST_MODEL_ID = "gemini-nano-4-fast"
+    /** 在 AI Core 里另外下载的 Gemini Nano 4 Full（Preview TPU）。 */
+    private const val FULL_MODEL_ID = "gemini-nano-4-full"
     /**
      * 单条推理（以及等闸门）的超时。DSH 的 maxTokens=2048 是真的会用满的：真机实测一条
      * 1500 字请求生成了 1759 个 token、AICore 耗时 35.2s（2026-12-26，20:14）。原来 25s
@@ -98,19 +101,33 @@ internal object NanoChatServer {
     /** 单飞闸门：AICore 一次只能跑一条推理。忙时排队（最多一条推理的时间），不是直接拒绝。 */
     private val gate = java.util.concurrent.Semaphore(1)
 
-    /** 复用的模型客户端（与 NanoPrompt 同样的纪律：一次建、长期用）。 */
-    @Volatile private var model: GenerativeModelFutures? = null
+    /** 复用的模型客户端：Fast 与 Full 各一个，一次建、长期用。 */
+    @Volatile private var fastModel: GenerativeModelFutures? = null
+    @Volatile private var fullModel: GenerativeModelFutures? = null
 
-    private fun client(): GenerativeModelFutures? {
-        model?.let { return it }
+    /**
+     * 取（必要时建）某个端上模型的客户端。
+     *
+     * Fast = AICore 稳定版的 Gemini Nano 4 Fast（STABLE + FAST）；
+     * Full = AI Core 里下载的 Gemini Nano 4 Full（Preview TPU），走 PREVIEW + FULL。
+     * checkStatus 不是 AVAILABLE（0=不可用 1=可下载 2=下载中 3=可用）就不建，
+     * 交给上层如实回"不可用"。
+     */
+    private fun client(full: Boolean): GenerativeModelFutures? {
+        val tag = if (full) "full" else "fast"
+        val cached = if (full) fullModel else fastModel
+        cached?.let { return it }
         val app = appContext ?: return null
         return synchronized(this) {
-            model ?: run {
+            val again = if (full) fullModel else fastModel
+            if (again != null) {
+                again
+            } else {
                 MlKitRuntime.initialize(app)
                 val cfg = GenerationConfig.builder().apply {
                     modelConfig = ModelConfig.builder().apply {
-                        releaseStage = ModelReleaseStage.STABLE
-                        preference = ModelPreference.FAST
+                        releaseStage = if (full) ModelReleaseStage.PREVIEW else ModelReleaseStage.STABLE
+                        preference = if (full) ModelPreference.FULL else ModelPreference.FAST
                     }.build()
                 }.build()
                 val f = GenerativeModelFutures.from(Generation.getClient(cfg))
@@ -119,14 +136,18 @@ internal object NanoChatServer {
                 val status = try {
                     f.checkStatus().get(5, TimeUnit.SECONDS)
                 } catch (e: Exception) {
-                    Log.w(TAG, "checkStatus failed", e)
+                    Log.w(TAG, "client($tag): checkStatus failed", e)
                     -1
                 }
-                Log.i(TAG, "client status=$status")
-                if (status == 0) return@run null // UNAVAILABLE
-                runCatching { f.warmup().get(20, TimeUnit.SECONDS) }
-                    .onFailure { Log.w(TAG, "warmup failed", it) }
-                f.also { model = it }
+                Log.i(TAG, "client($tag) status=$status")
+                if (status != 3) {
+                    null
+                } else {
+                    runCatching { f.warmup().get(20, TimeUnit.SECONDS) }
+                        .onFailure { Log.w(TAG, "client($tag): warmup failed", it) }
+                    if (full) fullModel = f else fastModel = f
+                    f
+                }
             }
         }
     }
@@ -310,11 +331,15 @@ internal object NanoChatServer {
 
     private fun modelsJson(): String = JSONObject().apply {
         put("object", "list")
-        put("data", JSONArray().put(JSONObject().apply {
-            put("id", MODEL_ID)
-            put("object", "model")
-            put("owned_by", "device")
-        }))
+        put("data", JSONArray().apply {
+            for (id in listOf(FAST_MODEL_ID, FULL_MODEL_ID)) {
+                put(JSONObject().apply {
+                    put("id", id)
+                    put("object", "model")
+                    put("owned_by", "device")
+                })
+            }
+        })
     }.toString()
 
     private fun errorJson(message: String): String =
@@ -326,6 +351,9 @@ internal object NanoChatServer {
         val request = JSONObject(requestJson)
         val messages = request.optJSONArray("messages") ?: JSONArray()
         val stream = request.optBoolean("stream", false)
+        // 请求里的 model 决定用哪个端上模型：只认 Full 的 id，其余（含缺省）都是 Fast。
+        val modelId = request.optString("model", "").ifEmpty { FAST_MODEL_ID }
+        val full = modelId == FULL_MODEL_ID
 
         // OpenAI 的 `tools` → ML Kit 的函数声明（真机实测 FAST/FULL 都能真的吐 FunctionCall）。
         val tools = declarations(request.optJSONArray("tools"))
@@ -384,11 +412,17 @@ internal object NanoChatServer {
         // 而同样内容走 NanoPrompt 只要 700ms —— 差别就在它缓存了 client）。
         Log.i(
             TAG,
-            "chat: turns=${contents.size} tools=${tools.size} fnParts=$historyHasFunctionParts systemChars=${system.length}",
+            "chat: model=$modelId turns=${contents.size} tools=${tools.size} fnParts=$historyHasFunctionParts systemChars=${system.length}",
         )
         val tClient = System.currentTimeMillis()
         val client = try {
-            client() ?: return errorJson("建模型失败：没有 Context")
+            client(full) ?: return errorJson(
+                if (full) {
+                    "本机模型 Gemini Nano 4 Full（Preview TPU）不可用：请先在 AI Core 里确认完整模型已下载完成"
+                } else {
+                    "本机模型 Gemini Nano 4 Fast 不可用：请先在 AI Core 里确认模型已下载完成"
+                },
+            )
         } catch (e: Exception) {
             return errorJson("建模型失败：" + (e.message ?: e.javaClass.simpleName))
         }
@@ -397,7 +431,13 @@ internal object NanoChatServer {
         // 带上 SystemInstruction：实测**不带**时 generateContent 会卡在模型入口不返回
         // （连 get(timeout) 都不触发），而同一条内容带上系统指令就走得通。
         val instruction = SystemInstruction(
-            system.toString().trim().ifEmpty { "你是这台手机上的本地助手，用中文简洁回答。" },
+            buildString {
+                append(system.toString().trim().ifEmpty { "你是这台手机上的本地助手，用中文简洁回答。" })
+                if (tools.isNotEmpty()) {
+                    append("\n\n调用工具时，函数名与参数必须严格符合给定声明：")
+                    append("required 里的字段一个都不能少，enum 只能取列出的值。不需要工具时直接文字回答。")
+                }
+            },
         )
         val builder = if (tools.isEmpty() && !historyHasFunctionParts) {
             // 纯对话仍走**已验证**的 TextPart 路径：beta5 上 Content 列表曾让 generateContent
@@ -461,8 +501,8 @@ internal object NanoChatServer {
             val toolCalls = toolCallsJson(calls, id)
             if (stream) {
                 return buildString {
-                    append("data: ").append(toolChunk(id, toolCalls, finish = null)).append("\n\n")
-                    append("data: ").append(toolChunk(id, null, finish = "tool_calls")).append("\n\n")
+                    append("data: ").append(toolChunk(id, toolCalls, modelId, finish = null)).append("\n\n")
+                    append("data: ").append(toolChunk(id, null, modelId, finish = "tool_calls")).append("\n\n")
                     append("data: [DONE]\n\n")
                 }
             }
@@ -470,7 +510,7 @@ internal object NanoChatServer {
                 put("id", id)
                 put("object", "chat.completion")
                 put("created", System.currentTimeMillis() / 1000)
-                put("model", MODEL_ID)
+                put("model", modelId)
                 put(
                     "choices",
                     JSONArray().put(JSONObject().apply {
@@ -494,8 +534,8 @@ internal object NanoChatServer {
         if (stream) {
             // 不做逐 token：一次性给完整块，再给 [DONE]。客户端能接受，也不会被骗成"流式"。
             return buildString {
-                append("data: ").append(chunk(id, text, finish = null)).append("\n\n")
-                append("data: ").append(chunk(id, "", finish = "stop")).append("\n\n")
+                append("data: ").append(chunk(id, text, modelId, finish = null)).append("\n\n")
+                append("data: ").append(chunk(id, "", modelId, finish = "stop")).append("\n\n")
                 append("data: [DONE]\n\n")
             }
         }
@@ -503,7 +543,7 @@ internal object NanoChatServer {
             put("id", id)
             put("object", "chat.completion")
             put("created", System.currentTimeMillis() / 1000)
-            put("model", MODEL_ID)
+            put("model", modelId)
             put(
                 "choices",
                 JSONArray().put(JSONObject().apply {
@@ -569,12 +609,47 @@ internal object NanoChatServer {
         node.optJSONArray("required")?.let { list ->
             for (i in 0 until list.length()) required.add(list.optString(i))
         }
+        // 枚举、范围、可空、anyOf 都原样传下去：之前只传 type/properties/required/items，
+        // 枚举被丢掉后 Nano 只能猜（update_goal 的 action 只认 edit/pause/resume/complete/blocked，
+        // 猜成别的值就会被引擎判成 invalid arguments，界面上就是一次"工具报错"）。
+        val enumValues = ArrayList<String>()
+        node.optJSONArray("enum")?.let { list ->
+            for (i in 0 until list.length()) enumValues.add(list.optString(i))
+        }
+        val anyOf = ArrayList<FunctionSchema>()
+        node.optJSONArray("anyOf")?.let { list ->
+            for (i in 0 until list.length()) anyOf.add(schemaOf(list.optJSONObject(i)))
+        }
+        val rawType = node.opt("type")
+        var typeName = if (rawType is String) rawType else if (rawType is JSONArray) "" else "object"
+        var nullable: Boolean? = if (node.has("nullable")) node.optBoolean("nullable") else null
+        if (rawType is JSONArray) {
+            for (i in 0 until rawType.length()) {
+                val t = rawType.optString(i, "")
+                if (t == "null") nullable = true else if (t.isNotEmpty()) typeName = t
+            }
+            if (typeName.isEmpty()) typeName = "object"
+        }
         return FunctionSchema(
-            type = typeOf(node.optString("type", "object")),
-            description = node.optString("description", ""),
-            properties = properties,
-            required = required,
-            items = node.optJSONObject("items")?.let { schemaOf(it) },
+            typeOf(typeName),
+            node.optString("description", ""),
+            properties,
+            required,
+            enumValues,
+            node.optString("format", "").ifEmpty { null },
+            nullable,
+            node.optJSONObject("items")?.let { schemaOf(it) },
+            if (node.has("minItems")) node.optLong("minItems") else null,
+            if (node.has("maxItems")) node.optLong("maxItems") else null,
+            if (node.has("minimum")) node.optDouble("minimum") else null,
+            if (node.has("maximum")) node.optDouble("maximum") else null,
+            if (node.has("minLength")) node.optLong("minLength") else null,
+            if (node.has("maxLength")) node.optLong("maxLength") else null,
+            node.optString("pattern", "").ifEmpty { null },
+            if (anyOf.isEmpty()) null else anyOf,
+            node.optString("title", "").ifEmpty { null },
+            if (node.has("minProperties")) node.optLong("minProperties") else null,
+            if (node.has("maxProperties")) node.optLong("maxProperties") else null,
         )
     }
 
@@ -642,11 +717,11 @@ internal object NanoChatServer {
         }
     }
 
-    private fun toolChunk(id: String, toolCalls: JSONArray?, finish: String?): String = JSONObject().apply {
+    private fun toolChunk(id: String, toolCalls: JSONArray?, modelId: String, finish: String?): String = JSONObject().apply {
         put("id", id)
         put("object", "chat.completion.chunk")
         put("created", System.currentTimeMillis() / 1000)
-        put("model", MODEL_ID)
+        put("model", modelId)
         put(
             "choices",
             JSONArray().put(JSONObject().apply {
@@ -665,11 +740,11 @@ internal object NanoChatServer {
         )
     }.toString()
 
-    private fun chunk(id: String, text: String, finish: String?): String = JSONObject().apply {
+    private fun chunk(id: String, text: String, modelId: String, finish: String?): String = JSONObject().apply {
         put("id", id)
         put("object", "chat.completion.chunk")
         put("created", System.currentTimeMillis() / 1000)
-        put("model", MODEL_ID)
+        put("model", modelId)
         put(
             "choices",
             JSONArray().put(JSONObject().apply {

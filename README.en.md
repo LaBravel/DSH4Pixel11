@@ -19,12 +19,12 @@ Rewritten from the open-source [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) p
 - Same architecture and DSH engine as dsh-go: the bundled **DSH 0.3.0-rc.5** runtime (arm64 / PRoot) with 177 runtime patches;
 - Dropped what this build does not need: **companion / companion room, voice calls, Office→PDF conversion, the legacy schedule protocol, cloud speech recognition** (DeepSeek cloud / other cloud services), and more;
 - The UI is down to three bottom tabs: **Tasks / Chat / Settings**;
-- Voice input is local-only: the phone's system recognizer or the engine's SenseVoice model — no cloud option;
+- Voice input is local-only: the phone's system recognizer or the downloaded streaming voice model (Chinese + English) — no cloud option;
 - One fixed dependency set (sherpa-onnx 2.0.4 + onnxruntime 1.28), built for this one phone.
 
 ### 2. Seamless Pixel 11 on-device Gemini Nano
 
-- Pick **Gemini Nano 4 Fast (on-device)** in the new-chat model picker: it goes through the Pixel's AICore / Gemini Nano and **works offline**;
+- Pick **Gemini Nano 4 Fast (on-device)** or **Gemini Nano 4 Full (on-device · Preview TPU)** (the latter needs the full model downloaded in AI Core first) in the new-chat model picker: both go through the Pixel's AICore / Gemini Nano and **work offline**;
 - On-device capabilities: image description, summarization, proofreading, rewriting, free-form prompts — check status and download on demand in Settings;
 - Creating scheduled tasks with the local model works too (literal `\n` in the rrule is normalized so validation passes).
 
@@ -46,14 +46,13 @@ Rewritten from the open-source [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) p
 
 Tap the microphone on the right of the composer:
 
-- **Voice model** (SenseVoice in the engine, on-device: Chinese / English / Cantonese / Japanese / Korean);
-- **Live captions**: a streaming zipformer model types words into the composer as you speak, and **stops by itself** after one second of silence;
-- Only three modes: **Auto / System / Voice model** — no cloud recognizer, audio never goes to a cloud service;
-- On a remote host over DSH Remote, "Voice model" falls back to the phone's system recognizer.
+- **Voice model**: the downloaded streaming zipformer model (about 198 MB, Chinese + English, same model as live captions) recognizes speech, types words into the composer as you speak, **stops by itself** after one second of silence, and its flushed text is the final result; the model lives inside the app, so it also works on a remote host;
+- **Live captions**: the same streaming model types words into the composer as you speak, and **stops by itself** after one second of silence;
+- Only three modes: **Auto / System / Voice model** — no cloud recognizer, audio never goes to a cloud service.
 
 ## Building
 
-This repository keeps only the implementation: `app/` (Flutter app + Android project), `packages/` (`dsh_client` / `dsh_remote` / `dartssh2`) and `runtime/` (DSH runtime patches, bridge, lock files, etc.). Build the APK with Flutter (`cd app && flutter build apk --debug --target-platform android-arm64 --no-pub`); rebuild the DSH runtime with `runtime/build-runtime.sh` (its output is large and not committed). Tests, docs site, scripts, signing material and build outputs are not included.
+This repository keeps only the implementation: `app/` (Flutter app + Android project), `packages/` (`dsh_client` / `dsh_remote` / `dartssh2`) and `runtime/` (DSH runtime patches, bridge, lock files, etc.). Build the APK with Flutter (`cd app && flutter build apk --debug --flavor arm64 --target-platform android-arm64 --no-pub`); rebuild the DSH runtime with `runtime/build-runtime.sh` (its output is large and not committed). Tests, docs site, scripts, signing material and build outputs are not included.
 
 ## License
 

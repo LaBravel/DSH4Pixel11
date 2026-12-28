@@ -8706,7 +8706,7 @@
   "voiceModeEngine": "Voice model",
   "voiceModeAutoHint": "Uses the voice model when it is ready, otherwise the phone’s recognition service",
   "voiceModeSystemHint": "Use the recognition service selected on this phone",
-  "voiceModeEngineHint": "Recognizes speech with the engine’s voice model",
+  "voiceModeEngineHint": "Recognizes speech with the downloaded voice model (Chinese + English, the one live captions use)",
   "voiceFallbackStarted": "Switched to the voice model. Please speak again.",
   "voiceChooseSystem": "Select a speech recognition service in system settings",
   "voiceConfigureEngine": "Download the voice model in voice settings first",

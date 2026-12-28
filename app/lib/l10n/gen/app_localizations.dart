@@ -52353,7 +52353,7 @@ abstract class L10n {
   /// No description provided for @voiceModeEngineHint.
   ///
   /// In zh, this message translates to:
-  /// **'用引擎里的语音模型识别'**
+  /// **'用下载的语音模型识别（中英文，与实时字幕同一个模型）'**
   String get voiceModeEngineHint;
 
   /// No description provided for @voiceFallbackStarted.

@@ -158,3 +158,6 @@ class StreamingAsrModelController extends Notifier<StreamingAsrModelState> {
 final streamingAsrModelProvider = NotifierProvider<StreamingAsrModelController, StreamingAsrModelState>(
   StreamingAsrModelController.new,
 );
+
+/// A model size for display (matches the voice settings wording).
+String voiceModelMegabytes(int bytes) => '${(bytes / 1000000).round()} MB';

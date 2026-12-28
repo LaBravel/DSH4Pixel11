@@ -19,12 +19,12 @@
 - 底层仍是 dsh-go 的架构与 DSH 引擎：内嵌 **DSH 0.3.0-rc.5** 运行时（arm64 / PRoot）、运行时补丁 177 条；
 - 删掉了用不上的功能：**伙伴/伙伴小屋、语音通话、Office→PDF 转换、旧版定时任务协议、云端语音识别**（DeepSeek 云端 / 其他云端服务）等；
 - 界面收敛成三个底部标签：**任务 / 对话 / 设置**；
-- 语音输入只走本机：系统识别或引擎里的 SenseVoice 语音模型，不再有云端识别选项；
+- 语音输入只走本机：系统识别或下载的流式语音模型（中英文），不再有云端识别选项；
 - 固定一套依赖组合（sherpa-onnx 2.0.4 + onnxruntime 1.28），只为这一台手机负责，不做多机型适配。
 
 ### 2. 完美接入 Pixel 11 本地 Gemini Nano
 
-- 新对话顶部的模型选择里可选 **Gemini Nano 4 Fast（本机）**，走 Pixel 的 AICore / Gemini Nano，**不联网也能对话和执行**；
+- 新对话顶部的模型选择里可选 **Gemini Nano 4 Fast（本机）** 和 **Gemini Nano 4 Full（本机 · Preview TPU）**（后者需先在 AI Core 里下载对应的完整模型），走 Pixel 的 AICore / Gemini Nano，**不联网也能对话和执行**；
 - 端上能力：图片描述、摘要、校对、改写、自由提示词；设置里可看状态、按需下载；
 - 本地模型也能直接建定时任务（修掉了字面 `\n` 导致 rrule 校验失败的问题）。
 
@@ -46,14 +46,13 @@
 
 点输入框右侧的麦克风：
 
-- **语音模型**（引擎里的 SenseVoice，本机离线识别中文 / 英文 / 粤语 / 日语 / 韩语）；
-- **实时字幕**：流式 zipformer 模型边说边在输入框**逐字出字**，说完停 1 秒**自动结束**；
-- 识别方式只有 **自动 / 系统 / 语音模型**（没有云端识别，音频不会发给云端）；
-- 用 DSH Remote 连远端主机时，「语音模型」自动改用手机系统识别。
+- **语音模型**：用下载的流式 zipformer 模型（约 198 MB，中英文，实时字幕同款）识别，边说边在输入框**逐字出字**，停 1 秒**自动结束**，最终文字也来自它；模型在本机 App 内，连远端主机也能用；
+- **实时字幕**：同一个流式模型边说边在输入框**逐字出字**，说完停 1 秒**自动结束**；
+- 识别方式只有 **自动 / 系统 / 语音模型**（没有云端识别，音频不会发给云端）。
 
 ## 构建
 
-仓库只保留功能实现：`app/`（Flutter App + Android 工程）、`packages/`（`dsh_client` / `dsh_remote` / `dartssh2`）、`runtime/`（DSH 运行时补丁、bridge、锁文件等）。APK 用 Flutter 构建（`cd app && flutter build apk --debug --target-platform android-arm64 --no-pub`）；DSH 运行时由 `runtime/build-runtime.sh` 重建（产物很大，不入库）。本仓库不含签名材料、构建产物、测试、文档站与脚本。
+仓库只保留功能实现：`app/`（Flutter App + Android 工程）、`packages/`（`dsh_client` / `dsh_remote` / `dartssh2`）、`runtime/`（DSH 运行时补丁、bridge、锁文件等）。APK 用 Flutter 构建（`cd app && flutter build apk --debug --flavor arm64 --target-platform android-arm64 --no-pub`）；DSH 运行时由 `runtime/build-runtime.sh` 重建（产物很大，不入库）。本仓库不含签名材料、构建产物、测试、文档站与脚本。
 
 ## 许可证
 

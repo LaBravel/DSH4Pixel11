@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
-import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
 import 'feel/feel.dart';
 import 'launch/launch_state.dart';
@@ -19,10 +18,10 @@ import 'ui/fx/waves/distortion_wave.dart';
 import 'ui/settings/font_licenses.dart';
 import 'ui/theme/theme.dart';
 
-Future<void> main() => runWithFrameProbe(_startApp);
+Future<void> main() => _startApp();
 
 Future<void> _startApp() async {
-  if (!frameProbeEnabled) SteadyFrameBinding();
+  SteadyFrameBinding();
   WidgetsFlutterBinding.ensureInitialized();
   appErrorCapture.install();
   // The first frame is already in the chosen language (设置 → 语言), and is the launch

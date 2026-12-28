@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../common/smooth_size.dart';
 import '../../features/feature_format.dart' show permissionName;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -198,7 +199,7 @@ class _StripRiskChipState extends State<StripRiskChip> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(widget.icon, size: StripRiskChip.glyph, color: fg),
-                  AnimatedSize(
+                  SmoothSize(
                     duration: AppMotion.of(context, AppMotion.standard),
                     curve: AppMotion.std,
                     child: _words

@@ -1,4 +1,4 @@
-﻿package io.github.ccch1mneyyy.dsh_app.nano
+package io.github.ccch1mneyyy.dsh_app.nano
 
 import android.content.Context
 import android.util.Log
@@ -56,7 +56,8 @@ object NanoLlmGuest {
         # 这里是**按 id 覆盖既有插件**，不是 insert 一个新实例：
         # pi-ai 在本 profile 里已经加载过（自带 amazon-bedrock 等 provider），
         # 再 insert 一个同名插件会 `configurable provider "amazon-bedrock" is already declared` 直接失败。
-        # 限制：不支持 function calling —— 它能聊天，但不能当会调工具的大脑。
+        # 两个端上模型：gemini-nano-4-fast（Fast/STABLE，默认）和 gemini-nano-4-full（Full/PREVIEW，
+        # 需在 AI Core 里下载「Gemini Nano 4 Full [Preview TPU]」）；工具调用走 FunctionDeclaration。
         - id: llm-pi-ai
           config:
             providers:
@@ -69,9 +70,20 @@ object NanoLlmGuest {
                   Authorization: Bearer local-device
                 baseURL: http://127.0.0.1:${NanoChatServer.PORT}/v1
                 models:
+                  # AICore 稳定版的 Fast（STABLE + FAST）
                   - id: gemini-nano-4-fast
                     name: Gemini Nano 4 Fast（本机）
-                    contextWindow: 32000
+                    # 必须大于 compaction-basic 的 maxTokens(2048) + 默认 headroom(65536)：
+                    # 之前写 32000，在已有会话里切到本机模型时引擎直接报
+                    # MODEL_SWITCH_COMPACTION_FAILED（"leaving no pressure budget"）。
+                    # 131072 让阈值落在 pressure 上限 63488 上，压缩策略才算得出来。
+                    contextWindow: 131072
+                    maxTokens: 2048
+                  # 用户在 AI Core 里另外下载的 Gemini Nano 4 Full（Preview TPU）：
+                  # PREVIEW + FULL，模型不存在时 NanoChatServer 如实回 503 错误体。
+                  - id: gemini-nano-4-full
+                    name: Gemini Nano 4 Full（本机 · Preview TPU）
+                    contextWindow: 131072
                     maxTokens: 2048
     """.trimIndent() + "\n"
 }
