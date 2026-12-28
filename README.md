@@ -1,7 +1,7 @@
 <p align="center"><b>简体中文</b> · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <img src="docs/assets/dsh4pixel11-cover.png" alt="DSH4Pixel11 封面：桌面小组件的像素图" width="360">
+  <img src="cover.png" alt="DSH4Pixel11 封面：桌面小组件的像素图" width="360">
 </p>
 
 # DSH4Pixel11
@@ -53,7 +53,7 @@
 
 ## 构建
 
-目录结构沿用 dsh-go（`app/`、`packages/`、`runtime/`、`tooling/` …）。APK 用 `tooling/build-apk.sh` 构建；DSH 运行时由 `runtime/build-runtime.sh` 重建（产物很大，不入库）。本仓库不含签名材料与构建产物。
+仓库只保留功能实现：`app/`（Flutter App + Android 工程）、`packages/`（`dsh_client` / `dsh_remote` / `dartssh2`）、`runtime/`（DSH 运行时补丁、bridge、锁文件等）。APK 用 Flutter 构建（`cd app && flutter build apk --debug --target-platform android-arm64 --no-pub`）；DSH 运行时由 `runtime/build-runtime.sh` 重建（产物很大，不入库）。本仓库不含签名材料、构建产物、测试、文档站与脚本。
 
 ## 许可证
 

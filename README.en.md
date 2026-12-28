@@ -1,7 +1,7 @@
 <p align="center"><a href="README.md">简体中文</a> · <b>English</b></p>
 
 <p align="center">
-  <img src="docs/assets/dsh4pixel11-cover.png" alt="DSH4Pixel11 cover: the home-screen widget pixel art" width="360">
+  <img src="cover.png" alt="DSH4Pixel11 cover: the home-screen widget pixel art" width="360">
 </p>
 
 # DSH4Pixel11
@@ -53,7 +53,7 @@ Tap the microphone on the right of the composer:
 
 ## Building
 
-The layout follows dsh-go (`app/`, `packages/`, `runtime/`, `tooling/` …). The APK is built with `tooling/build-apk.sh`; the DSH runtime is rebuilt by `runtime/build-runtime.sh` (its output is large and not committed). Signing material and build outputs are not included.
+This repository keeps only the implementation: `app/` (Flutter app + Android project), `packages/` (`dsh_client` / `dsh_remote` / `dartssh2`) and `runtime/` (DSH runtime patches, bridge, lock files, etc.). Build the APK with Flutter (`cd app && flutter build apk --debug --target-platform android-arm64 --no-pub`); rebuild the DSH runtime with `runtime/build-runtime.sh` (its output is large and not committed). Tests, docs site, scripts, signing material and build outputs are not included.
 
 ## License
 
